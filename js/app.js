@@ -97,6 +97,7 @@ function batidaSeg() {
 }
 async function tocarPausar() {
   if (!P.musica || P.carregando) return;
+  if (!(P.musica.pistas || []).length) { aviso('Esta música ainda não tem áudio. Toque em “Adicionar o áudio”.', 3500); return; }
   if (motor.estado.tocando || motor.estado.contagem) { motor.pausar(); motor.estado.contagem = 0; atualizarTransporte(); return; }
   const cont = prefs.get('contagem', true) && motor.estado.pos < 0.3 ? prefs.get('batidas', 4) : 0;
   await motor.tocar({ contagem: cont, batida: batidaSeg() });
@@ -255,11 +256,16 @@ async function telaMusicas() {
     <header class="topo">
       <div class="marca"><img class="logo" src="icons/favicon.svg" alt=""><div><h1>Palco</h1><p>sua banda no bolso</p></div></div>
     </header>
-    <div class="busca"><input type="search" id="q" placeholder="Buscar música ou cantor" autocomplete="off"></div>
-    ${estilos.length > 1 ? `<div class="chips">${['', ...estilos].map(e => `<button class="chip${e === filtro ? ' on' : ''}" data-estilo="${esc(e)}">${e ? esc(e) : 'Todas'}</button>`).join('')}</div>` : ''}
+    <div class="busca">
+      <input type="search" id="q" placeholder="Buscar música, cantor ou colar link do YouTube" autocomplete="off" enterkeyhint="search">
+      <button class="bt bt-colar" data-acao="colar" aria-label="Colar link ou texto">Colar</button>
+    </div>
+    <div class="alvo" id="alvo" hidden></div>
+    ${estilos.length > 1 ? `<div class="chips" id="chips">${['', ...estilos].map(e => `<button class="chip${e === filtro ? ' on' : ''}" data-estilo="${esc(e)}">${e ? esc(e) : 'Todas'}</button>`).join('')}</div>` : ''}
     <ul class="lista" id="lista"></ul>
+    <div id="web"></div>
     ${lista.length ? '' : `
-      <div class="vazio boas-vindas">
+      <div class="vazio boas-vindas" id="boas">
         <h2>A banda completa no seu celular</h2>
         <p>Cadastre suas músicas com as pistas separadas (VS) ou deixe a IA separar voz, bateria, baixo e harmonia de um áudio. Depois é só tirar o que quiser, mudar o tom e cantar com a letra na tela.</p>
         <div class="bts-col">
@@ -268,23 +274,163 @@ async function telaMusicas() {
         </div>
       </div>`}`;
   const q = $('#q');
+  q.value = prefs.get('busca', '');
+  let alvo = await repertorioAlvo(false);
+  let web = [];            // resultados da internet (ainda não estão no app)
+  let pedido = 0, espera = 0;
+
+  const noAlvo = id => alvo && alvo.musicas.includes(id);
+  const btIncluir = (chave, dentro) => `<button class="bt-incluir${dentro ? ' dentro' : ''}" data-incluir="${esc(chave)}" aria-label="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}" title="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}">${dentro ? '✓' : '＋'}</button>`;
+  const pintarAlvo = () => {
+    const el = $('#alvo');
+    el.hidden = !q.value.trim();
+    el.innerHTML = `<span>＋ inclui em</span><button class="chip on" data-acao="trocar-alvo">${esc(alvo ? alvo.nome : 'Meu repertório')} ▾</button>${alvo ? `<a class="link" href="#/r/${encodeURIComponent(alvo.id)}">ver (${alvo.musicas.length})</a>` : ''}`;
+  };
   const desenhar = () => {
-    const t = semAcento(q.value);
+    const bruto = q.value.trim();
+    const vid = idYouTube(bruto);
+    const t = vid ? '' : semAcento(bruto);
     const f = prefs.get('filtroEstilo', '');
-    const itens = lista.filter(m => (!f || m.estilo === f) && (!t || semAcento(m.titulo + ' ' + (m.artista || '')).includes(t)));
-    $('#lista').innerHTML = itens.map(m => `
-      <li><a href="#/m/${encodeURIComponent(m.id)}" class="item">
+    const itens = lista.filter(m => vid ? m.youtube === vid : (!f || t || m.estilo === f) && (!t || semAcento(m.titulo + ' ' + (m.artista || '')).includes(t)));
+    const chips = $('#chips'); if (chips) chips.hidden = !!bruto;
+    const boas = $('#boas'); if (boas) boas.hidden = !!bruto;
+    pintarAlvo();
+    $('#lista').innerHTML = (bruto && itens.length ? '<li class="sec">No app</li>' : '') + itens.map(m => `
+      <li class="item-linha"><a href="#/m/${encodeURIComponent(m.id)}" class="item">
         <span class="capa">${m.capa ? `<img src="${esc(m.capa)}" alt="" loading="lazy">` : `<i>${esc((m.titulo || '?')[0])}</i>`}</span>
         <span class="item-txt"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.estilo ? ' · ' + esc(m.estilo) : ''}</small></span>
-        <span class="item-meta">${m.tom ? `<em class="tom">${esc(m.tom)}</em>` : ''}<small>${(m.pistas || []).length} pistas</small></span>
-      </a></li>`).join('') || (lista.length ? '<li class="vazio-li">Nada encontrado.</li>' : '');
+        <span class="item-meta">${m.tom ? `<em class="tom">${esc(m.tom)}</em>` : ''}<small>${(m.pistas || []).length ? m.pistas.length + ' pistas' : 'sem áudio'}</small></span>
+      </a>${bruto ? btIncluir('m:' + m.id, noAlvo(m.id)) : ''}</li>`).join('') || (lista.length && !bruto ? '<li class="vazio-li">Nada encontrado.</li>' : '');
+    pintarWeb();
   };
-  q.oninput = desenhar;
-  desenhar();
+  const pintarWeb = () => {
+    const el = $('#web');
+    if (!q.value.trim()) { el.innerHTML = ''; return; }
+    if (web === 'carregando') { el.innerHTML = '<p class="ajuda web-st">Procurando na internet…</p>'; return; }
+    if (typeof web === 'string') { el.innerHTML = `<p class="ajuda web-st">${esc(web)}</p>`; return; }
+    if (!web.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<ul class="lista"><li class="sec">${web[0].youtube ? 'Do YouTube' : 'Na internet'} <small>＋ traz para o app e põe no repertório</small></li>${web.map((x, i) => `
+      <li class="item-linha"><button class="item" data-abrir-web="${i}">
+        <span class="capa">${x.capa ? `<img src="${esc(x.capa)}" alt="" loading="lazy">` : '<i>♪</i>'}</span>
+        <span class="item-txt"><b>${esc(x.titulo)}</b><small>${esc(x.artista || '')}${x.duracao ? ' · ' + formatarTempo(x.duracao) : ''}</small>
+          <small>${x.lrc ? '<span class="ok">✓ letra que acompanha</span>' : x.youtube ? 'vídeo do YouTube' : 'só a letra'}</small></span>
+      </button>${btIncluir('w:' + i, false)}</li>`).join('')}</ul>`;
+  };
+  // busca na internet (link do YouTube ou texto), depois de uma pausa na digitação
+  const buscarWeb = () => {
+    clearTimeout(espera);
+    const bruto = q.value.trim();
+    const n = ++pedido;
+    const vid = idYouTube(bruto);
+    if (!bruto || (!vid && bruto.length < 3) || (vid && lista.some(m => m.youtube === vid))) { web = []; pintarWeb(); return; }
+    web = 'carregando'; pintarWeb();
+    espera = setTimeout(async () => {
+      try {
+        let r;
+        if (vid) {
+          const fx = await fichaYouTube(vid);
+          r = [{ titulo: fx.titulo, artista: fx.artista, youtube: vid, capa: fx.capa }];
+        } else {
+          const nomes = new Set(lista.map(m => semAcento(m.titulo + '|' + (m.artista || ''))));
+          const vistos = new Set();
+          r = (await buscarLetras(bruto)).filter(x => {
+            const k = semAcento(x.titulo + '|' + x.artista);
+            if (nomes.has(k) || vistos.has(k)) return false;
+            vistos.add(k); return true;
+          }).slice(0, 8);
+        }
+        if (n === pedido) { web = r; pintarWeb(); }
+      } catch (err) { if (n === pedido) { web = navigator.onLine ? 'Não deu para buscar: ' + err.message : 'Sem internet: mostrando só as músicas do app.'; pintarWeb(); } }
+    }, vid ? 50 : 450);
+  };
+  q.oninput = () => { prefs.set('busca', q.value); desenhar(); buscarWeb(); };
+  q.onkeydown = e => { if (e.key === 'Enter') q.blur(); };
+  desenhar(); buscarWeb();
+
   tela.onclick = async e => {
     const c = e.target.closest('[data-estilo]');
-    if (c) { prefs.set('filtroEstilo', c.dataset.estilo); $$('.chip').forEach(x => x.classList.toggle('on', x === c)); desenhar(); }
+    if (c) { prefs.set('filtroEstilo', c.dataset.estilo); $$('.chip[data-estilo]').forEach(x => x.classList.toggle('on', x === c)); desenhar(); return; }
+    const inc = e.target.closest('[data-incluir]');
+    if (inc) {
+      inc.disabled = true;
+      const [tipo, k] = [inc.dataset.incluir[0], inc.dataset.incluir.slice(2)];
+      try {
+        let m;
+        if (tipo === 'w') {
+          inc.textContent = '…';
+          m = await trazerDaInternet(web[+k]);
+          lista.push(m); lista.sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt'));
+          web = web.filter((_, i) => i !== +k);
+        } else m = lista.find(x => x.id === k);
+        alvo = await repertorioAlvo(true);
+        if (alvo.musicas.includes(m.id)) { alvo.musicas = alvo.musicas.filter(x => x !== m.id); aviso(`Tirada de “${alvo.nome}”.`); }
+        else { alvo.musicas.push(m.id); aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).`); }
+        await repertorios.salvar(alvo);
+      } catch (err) { aviso('Não deu para incluir: ' + err.message, 4000); }
+      desenhar();
+      return;
+    }
+    const ab = e.target.closest('[data-abrir-web]');
+    if (ab) {
+      ab.disabled = true;
+      try { const m = await trazerDaInternet(web[+ab.dataset.abrirWeb]); location.hash = '#/m/' + encodeURIComponent(m.id); }
+      catch (err) { ab.disabled = false; aviso('Não deu para abrir: ' + err.message, 4000); }
+      return;
+    }
+    const b = e.target.closest('[data-acao]'); if (!b) return;
+    if (b.dataset.acao === 'colar') {
+      try {
+        const txt = (await navigator.clipboard.readText()).trim();
+        if (!txt) { aviso('A área de transferência está vazia.'); return; }
+        q.value = txt; q.oninput();
+      } catch { q.focus(); aviso('Toque e segure no campo de busca e escolha “Colar”.', 3500); }
+    } else if (b.dataset.acao === 'trocar-alvo') {
+      const todos = await repertorios.todos();
+      const j = janela(`<h3>Incluir as músicas em</h3><div class="menu">${todos.map(r => `<button class="mi" data-r="${esc(r.id)}">${alvo && r.id === alvo.id ? '✓' : '☰'} ${esc(r.nome)} <small>${r.musicas.length} músicas</small></button>`).join('')}<button class="mi" data-r="">＋ Novo repertório</button></div><div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
+      j.el.onclick = async ev => {
+        const x = ev.target.closest('[data-r]'); if (!x) return;
+        j.fechar();
+        if (x.dataset.r) alvo = await repertorios.pegar(x.dataset.r);
+        else {
+          const nome = await perguntar('Nome do repertório', '', 'Criar'); if (!nome) return;
+          alvo = { id: uid('r-'), nome, musicas: [] }; await repertorios.salvar(alvo);
+        }
+        prefs.set('repAlvo', alvo.id); desenhar();
+      };
+    }
   };
+}
+
+/** repertório onde o ＋ da busca inclui as músicas (o último escolhido); cria um se precisar */
+async function repertorioAlvo(criar) {
+  let r = await repertorios.pegar(prefs.get('repAlvo', '') || '__');
+  if (!r) r = (await repertorios.todos())[0];
+  if (!r && criar) { r = { id: uid('r-'), nome: 'Meu repertório', musicas: [] }; await repertorios.salvar(r); }
+  if (r) prefs.set('repAlvo', r.id);
+  return r || null;
+}
+
+/** cria no app a música achada na internet (ficha do YouTube e/ou letra da LRCLIB); reaproveita se já existir */
+async function trazerDaInternet(x) {
+  const todas = await musicas.todas();
+  const k = semAcento(x.titulo + '|' + (x.artista || ''));
+  const ja = todas.find(m => (x.youtube && m.youtube === x.youtube) || semAcento(m.titulo + '|' + (m.artista || '')) === k);
+  if (ja) return ja;
+  let lrc = x.lrc || '', texto = x.texto || '';
+  if (!lrc && !texto) {
+    try {
+      const l = await buscarLetras(x.titulo, x.artista);
+      const melhor = l.find(y => y.lrc) || l[0];
+      if (melhor) { lrc = melhor.lrc; texto = melhor.texto; }
+    } catch { }
+  }
+  const m = {
+    id: uid('m-'), criado: Date.now(), titulo: x.titulo, artista: x.artista || '', estilo: '', tom: '', bpm: 0,
+    youtube: x.youtube || '', capa: x.capa || '',
+    lrc, letra: lrc ? lerLRC(lrc).map(l => l.txt).join('\n') : texto, cifra: '', pistas: [], ajustes: {},
+  };
+  await musicas.salvar(m);
+  return m;
 }
 
 async function criarDemonstracao() {
@@ -362,6 +508,14 @@ function desenharDock() {
   const d = $('#dock'); if (!d || !P.musica) return;
   const m = P.musica, aj = P.aj;
   const tom = tomAtual();
+  const navRep = P.rep ? `<div class="rep-nav"><button class="bt" data-acao="rep" data-d="-1" ${P.rep.i ? '' : 'disabled'}>‹ Anterior</button><span>${P.rep.i + 1} de ${P.rep.musicas.length}</span><button class="bt" data-acao="rep" data-d="1" ${P.rep.i < P.rep.musicas.length - 1 ? '' : 'disabled'}>Próxima ›</button></div>` : '';
+  if (!(m.pistas || []).length) {
+    d.innerHTML = `<div class="sem-audio">
+        <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}${m.youtube ? ' e o vídeo de referência está na aba Vídeo' : ''}. Para a banda tocar, ponha as pistas (VS) ou um MP3 para a IA separar.</p>
+        <a class="bt bt-pri" href="#/editar/${encodeURIComponent(m.id)}">＋ Adicionar o áudio</a>
+      </div>${navRep}`;
+    return;
+  }
   d.innerHTML = `
     <div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
     <div class="controles">
@@ -589,11 +743,11 @@ async function telaForm(id) {
         <div id="letras"></div>
       </fieldset>
       <fieldset>
-        <legend>Áudio ${m ? '<small>(pistas atuais)</small>' : ''}</legend>
-        ${m ? `<ul class="pistas-ed" id="atuais">${f.pistas.map(p => `<li data-p="${esc(p.id)}"><span>${ICONES[p.tipo] || '🎵'}</span><input class="campo" value="${esc(p.nome)}" data-nome><button type="button" class="bt-ic" data-acao="rem" aria-label="Remover pista">✕</button></li>`).join('')}</ul><p class="ajuda">Para acrescentar pistas, escolha arquivos abaixo.</p>` : ''}
+        <legend>Áudio ${m && m.pistas.length ? '<small>(pistas atuais)</small>' : ''}</legend>
+        ${m && m.pistas.length ? `<ul class="pistas-ed" id="atuais">${f.pistas.map(p => `<li data-p="${esc(p.id)}"><span>${ICONES[p.tipo] || '🎵'}</span><input class="campo" value="${esc(p.nome)}" data-nome><button type="button" class="bt-ic" data-acao="rem" aria-label="Remover pista">✕</button></li>`).join('')}</ul><p class="ajuda">Para acrescentar pistas, escolha arquivos abaixo.</p>` : ''}
         <div class="modos" role="radiogroup">
           <label class="modo"><input type="radio" name="modo" value="vs" checked><span><b>Pistas separadas (VS)</b><small>Um arquivo por instrumento: voz, bateria, baixo, teclado…</small></span></label>
-          ${m ? '' : `<label class="modo"><input type="radio" name="modo" value="ia"><span><b>Um áudio só → separar com IA</b><small>A IA tira voz, bateria, baixo e harmonia de um MP3, no próprio aparelho. Baixa o modelo (166 MB) uma vez; leva alguns minutos por música.</small></span></label>
+          ${m && m.pistas.length ? '' : `<label class="modo"><input type="radio" name="modo" value="ia"><span><b>Um áudio só → separar com IA</b><small>A IA tira voz, bateria, baixo e harmonia de um MP3, no próprio aparelho. Baixa o modelo (166 MB) uma vez; leva alguns minutos por música.</small></span></label>
           <label class="modo"><input type="radio" name="modo" value="unico"><span><b>Um áudio só, sem separar</b><small>Só tom, velocidade e letra. Bom para playbacks.</small></span></label>`}
         </div>
         <div id="arquivos"></div>
@@ -677,7 +831,6 @@ async function telaForm(id) {
     const titulo = form.titulo.value.trim();
     if (!titulo) { aviso('Preencha o título.'); return; }
     const restantes = f.pistas.filter(p => !removidas.has(p.id));
-    if (!restantes.length && modo === 'vs' && !novas.length) { aviso('Escolha os arquivos de áudio.'); return; }
     if ((modo === 'ia' || modo === 'unico') && !arquivoUnico) { aviso('Escolha o arquivo de áudio.'); return; }
     // dados básicos
     const vid = idYouTube(form.yt.value);
@@ -780,7 +933,7 @@ async function telaRepertorio(id) {
       <ol class="lista lista-rep">${r.musicas.map((mid, i) => {
         const m = por[mid];
         const t = m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom;
-        return `<li class="item" data-i="${i}"><span class="num">${i + 1}</span><a class="item-txt" href="#/m/${encodeURIComponent(m.id)}" data-tocar="${i}"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></a>
+        return `<li class="item" data-i="${i}"><span class="num">${i + 1}</span><a class="item-txt" href="#/m/${encodeURIComponent(m.id)}" data-tocar="${i}"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.pistas.length ? '' : ' · <span class="sem">sem áudio</span>'}</small></a>
           ${t ? `<em class="tom">${esc(t)}</em>` : ''}
           <span class="ordem"><button class="bt-ic" data-mover="-1" aria-label="Subir">▲</button><button class="bt-ic" data-mover="1" aria-label="Descer">▼</button><button class="bt-ic" data-tirar aria-label="Tirar">✕</button></span></li>`;
       }).join('') || '<li class="vazio-li">Toque em “＋ Músicas” para montar a sequência.</li>'}</ol>`;
@@ -899,7 +1052,7 @@ function pintarPalco() {
   const m = P.musica, r = P.rep; if (!m || !r) return;
   const tom = tomAtual();
   $('#pltit').innerHTML = `<small>${r.i + 1} / ${r.musicas.length}</small><b>${esc(m.titulo)}</b>
-    <span class="pl-info">${tom ? `<em class="tom">${esc(tom)}</em>` : ''}${P.aj.tempo !== 1 ? `<em>${Math.round(P.aj.tempo * 100)}%</em>` : ''}<button class="chip" data-acao="aba">${P.aba === 'letra' ? 'Ver cifra' : 'Ver letra'}</button></span>`;
+    <span class="pl-info">${tom ? `<em class="tom">${esc(tom)}</em>` : ''}${P.aj.tempo !== 1 ? `<em>${Math.round(P.aj.tempo * 100)}%</em>` : ''}${m.pistas.length ? '' : '<em class="sem">sem áudio</em>'}<button class="chip" data-acao="aba">${P.aba === 'letra' ? 'Ver cifra' : 'Ver letra'}</button></span>`;
   musicas.pegar(r.musicas[r.i + 1] || '').then(n => { $('#plprox').innerHTML = n ? `Próxima: <b>${esc(n.titulo)}</b>` : 'Última música'; }).catch(() => { $('#plprox').textContent = 'Última música'; });
 }
 

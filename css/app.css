@@ -21,6 +21,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg); color: var(--txt);
@@ -98,7 +99,27 @@ body[data-tela="player"] #tela, body[data-tela="palco"] #tela { padding: 0; }
 .bts-col .bt { width: 100%; }
 
 /* ---------- lista ---------- */
-.busca input { width: 100%; height: 46px; border-radius: 12px; border: 1px solid var(--linha-2); background: var(--bg-2); padding: 0 14px; font-size: 16px; }
+.busca { display: flex; gap: 8px; }
+.busca input { flex: 1; min-width: 0; width: 100%; height: 46px; border-radius: 12px; border: 1px solid var(--linha-2); background: var(--bg-2); padding: 0 14px; font-size: 16px; }
+.bt-colar { min-height: 46px; padding: 0 14px; color: var(--acento); }
+.alvo { display: flex; align-items: center; gap: 8px; padding: 10px 2px 0; color: var(--txt-2); font-size: 13px; flex-wrap: wrap; }
+.alvo .chip { height: 30px; }
+.alvo[hidden] { display: none; }
+.sec { list-style: none; color: var(--txt-3); font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; padding: 12px 8px 2px; }
+.sec small { text-transform: none; letter-spacing: 0; font-weight: 600; margin-left: 6px; }
+.item-linha { list-style: none; display: flex; align-items: center; gap: 4px; }
+.item-linha .item { flex: 1; min-width: 0; }
+button.item { background: none; border: 0; text-align: left; width: 100%; }
+button.item:hover { background: var(--bg-2); }
+.bt-incluir { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255, 178, 63, .45); background: #241b0d; color: var(--acento); font-size: 20px; font-weight: 800; }
+.bt-incluir.dentro { background: var(--acento); color: #1a1206; border-color: transparent; }
+.bt-incluir:disabled { opacity: .6; }
+.item-meta .ok, .item-txt .ok { color: var(--ok); }
+.web-st { padding: 14px 8px; }
+.sem { color: var(--perigo); font-style: normal; }
+.sem-audio { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px 4px; }
+.sem-audio p { margin: 0; color: var(--txt-2); font-size: 14px; line-height: 1.5; }
+.sem-audio b { color: var(--txt); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 12px 0 2px; scrollbar-width: none; }
 .chip { flex: none; height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--linha-2); background: transparent; color: var(--txt-2); font-size: 13px; font-weight: 600; }
 .chip.on { background: var(--acento); color: #1a1206; border-color: transparent; }
