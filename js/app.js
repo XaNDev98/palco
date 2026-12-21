@@ -15,6 +15,17 @@ const prefs = {
   set(k, v) { localStorage.setItem('palco.' + k, JSON.stringify(v)); },
 };
 
+/* ---------------- tema: escuro (padrão), claro ou automático ---------------- */
+const temaClaroNoAparelho = matchMedia('(prefers-color-scheme: light)');
+function aplicarTema() {
+  const p = prefs.get('tema', 'escuro');
+  const claro = p === 'claro' || (p === 'auto' && temaClaroNoAparelho.matches);
+  document.documentElement.dataset.tema = claro ? 'claro' : 'escuro';
+  const meta = $('meta[name=theme-color]'); if (meta) meta.content = claro ? '#f5f3ee' : '#0c0d12';
+}
+temaClaroNoAparelho.addEventListener('change', aplicarTema);
+aplicarTema();
+
 /* ---------------- avisos e janelas ---------------- */
 let avisoT = 0;
 function aviso(txt, ms = 2600) {
@@ -1411,6 +1422,11 @@ async function telaAjustes() {
   tela.innerHTML = `
     <header class="topo"><h1>Ajustes</h1></header>
     <div class="cfg">
+      <section><h2>Aparência</h2>
+        <div class="segmento" role="radiogroup" aria-label="Tema">${[['escuro', '☾ Escuro'], ['claro', '☀ Claro'], ['auto', 'Automático']].map(([v, r]) =>
+          `<button role="radio" aria-checked="${prefs.get('tema', 'escuro') === v}" data-tema="${v}">${r}</button>`).join('')}</div>
+        <p class="ajuda">O escuro cansa menos a vista no palco e em pouca luz; o claro é melhor de dia. O automático segue o tema do celular.</p>
+      </section>
       <section><h2>No palco</h2>
         <label class="sw"><span>Contagem antes de entrar<small>Cliques no andamento da música (BPM) antes de começar.</small></span><input type="checkbox" data-pref="contagem" ${prefs.get('contagem', true) ? 'checked' : ''}></label>
         <label class="sw"><span>Batidas da contagem</span><select class="campo curto" data-pref="batidas">${[2, 3, 4, 8].map(n => `<option ${prefs.get('batidas', 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -1445,6 +1461,12 @@ async function telaAjustes() {
     }
   };
   tela.onclick = async e => {
+    const tb = e.target.closest('[data-tema]');
+    if (tb) {
+      prefs.set('tema', tb.dataset.tema); aplicarTema();
+      for (const x of $$('.segmento [data-tema]')) x.setAttribute('aria-checked', x === tb);
+      return;
+    }
     const b = e.target.closest('[data-acao]'); if (!b) return;
     if (b.dataset.acao === 'exportar-tudo') { const l = await musicas.todas(); if (!l.length) { aviso('Nenhuma música para exportar.'); return; } exportarMusicas(l.map(m => m.id), 'Palco backup'); }
     else if (b.dataset.acao === 'baixar-modelo') {

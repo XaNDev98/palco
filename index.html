@@ -6,6 +6,15 @@
   <title>Palco — sua banda no bolso</title>
   <meta name="description" content="Player de VS multipista: tire a voz guia ou qualquer instrumento, mude o tom de ½ em ½, ajuste a velocidade e cante com a letra e a cifra acompanhando.">
   <meta name="theme-color" content="#0c0d12">
+  <script>
+    // tema antes de desenhar a tela (sem piscar): escuro (padrão), claro ou automático (segue o aparelho)
+    (function () {
+      var p = 'escuro'; try { p = JSON.parse(localStorage.getItem('palco.tema')) || 'escuro'; } catch (e) { }
+      var claro = p === 'claro' || (p === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
+      document.documentElement.dataset.tema = claro ? 'claro' : 'escuro';
+      document.querySelector('meta[name=theme-color]').content = claro ? '#f5f3ee' : '#0c0d12';
+    })();
+  </script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
