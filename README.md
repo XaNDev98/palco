@@ -1,0 +1,54 @@
+# Palco — sua banda no bolso
+
+App (PWA) de **VS multipista** para cantores, duplas e ministérios de louvor: a banda toca as pistas separadas, você tira a voz guia ou qualquer instrumento, muda o tom de ½ em ½, ajusta a velocidade e canta com a letra e a cifra acompanhando. Funciona no navegador do celular, tablet ou computador, pode ser instalado na tela inicial e toca **sem internet** (tudo fica guardado no aparelho).
+
+Fica na pasta `banda/` deste repositório, separado do Cantai ao Senhor.
+
+## Recursos
+
+- **Mixer por instrumento**: um toque tira ou devolve cada pista (voz guia, bateria, baixo, teclado…); no painel de volumes, volume e “só esta” (solo) de cada uma.
+- **Tom de ½ em ½** (até 4 tons para cima ou para baixo) e **velocidade** de 50% a 150%, independentes, em tempo real. O motor (`js/motor-worklet.js`) mistura as pistas e aplica WSOLA + reamostragem num AudioWorklet; com tom e velocidade normais o som sai sem processamento.
+- **Letra que acompanha**: a linha cantada fica acesa e a tela rola sozinha; toque numa linha para ir até ela; ajuste de ¼ s se estiver adiantada/atrasada. Sem letra sincronizada, o modo **Sincronizar** marca as linhas tocando a música.
+- **Cifra que muda de tom**: cole a cifra de qualquer site (acordes na linha de cima); os acordes mudam junto com o tom, com faixa dos acordes usados e rolagem com a música.
+- **Link do YouTube**: cola o link e o app preenche título e cantor (oEmbed oficial), procura a letra sincronizada na base aberta [LRCLIB](https://lrclib.net) e guarda o vídeo como referência (tocado pelo player do próprio YouTube). O áudio do YouTube **não** é baixado: os termos do YouTube não permitem, mesmo no Premium.
+- **Três jeitos de pôr o áudio**:
+  1. **Pistas separadas (VS)**: um arquivo por instrumento; o nome do arquivo já vira o nome da pista (VOCAL GUIA → Voz guia, Drums → Bateria…).
+  2. **Um áudio só → separar com IA**: o modelo aberto **HT-Demucs v4** (Meta, MIT) separa voz, bateria, baixo e harmonia no próprio aparelho, com o [ONNX Runtime Web](https://onnxruntime.ai) (placa de vídeo via WebGPU, ou processador). O modelo (166 MB, export [Ghilda/htdemucs-onnx](https://huggingface.co/Ghilda/htdemucs-onnx), MIT) é baixado uma vez; o STFT e o STFT inverso do Demucs estão em `js/separar-worker.js`. Num PC com placa de vídeo leva mais ou menos o tempo da música; só no processador, umas 3 vezes isso.
+  3. **Um áudio só, sem separar**: tom, velocidade e letra para playbacks.
+- **Banco no aparelho** (IndexedDB): as pistas geradas pela IA são guardadas em Ogg Opus (WebCodecs, ~1 MB por minuto por pista); sem o codificador, em WAV.
+- **Repertórios** e **modo palco**: sequência do show, tela que não apaga, letra grande, contagem no BPM antes de entrar, próxima música, seguir sozinho. Atalhos para pedal: PageUp/PageDown trocam de música, espaço toca/pausa.
+- **Exportar/importar** (`.palco.zip`): passa músicas e repertórios com as pistas para outro aparelho; backup de tudo em Ajustes.
+- **Música de demonstração** sintetizada no próprio aparelho, com letra original, para testar sem arquivos.
+
+## Rodar localmente
+
+Sem instalar nada (Windows):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File banda/tools/servidor.ps1 8150
+```
+
+Abra http://localhost:8150/banda/. Com Node: `node tools/serve.mjs 8150` na raiz.
+
+## Arquivos
+
+```
+index.html               estrutura
+css/app.css              visual
+js/app.js                telas, player, formulário, repertórios, modo palco
+js/motor.js              controle do motor de áudio
+js/motor-worklet.js      mixer + tom + velocidade (AudioWorklet)
+js/musica.js             cifras e transposição, letra LRC, YouTube, LRCLIB
+js/db.js                 banco no aparelho (IndexedDB)
+js/codificar.js          Ogg Opus / WAV
+js/separar.js            separação por IA (página)
+js/separar-worker.js     separação por IA (worker: modelo, STFT/iSTFT)
+js/demo.js               música de demonstração
+sw.js                    funcionamento offline
+tools/icones.ps1         gera os ícones PNG
+tools/servidor.ps1       servidor local de teste
+```
+
+## Direitos
+
+O app não traz músicas: toca só o que cada pessoa guarda no próprio aparelho. Use áudios e letras que você tem o direito de usar.

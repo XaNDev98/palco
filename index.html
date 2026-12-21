@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Palco — sua banda no bolso</title>
+  <meta name="description" content="Player de VS multipista: tire a voz guia ou qualquer instrumento, mude o tom de ½ em ½, ajuste a velocidade e cante com a letra e a cifra acompanhando.">
+  <meta name="theme-color" content="#0c0d12">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <main id="tela" tabindex="-1"></main>
+    <div id="mini" hidden></div>
+    <nav id="abas" aria-label="Seções">
+      <a href="#/" data-aba="musicas"><span class="ic">♫</span><span>Músicas</span></a>
+      <a href="#/repertorios" data-aba="repertorios"><span class="ic">☰</span><span>Repertórios</span></a>
+      <a href="#/nova" data-aba="nova" class="aba-mais"><span class="ic">＋</span><span>Adicionar</span></a>
+      <a href="#/ajustes" data-aba="ajustes"><span class="ic">⚙</span><span>Ajustes</span></a>
+    </nav>
+  </div>
+  <div id="camada" hidden></div>
+  <div id="aviso" role="status" aria-live="polite"></div>
+  <script src="vendor/fflate.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

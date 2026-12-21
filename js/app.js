@@ -1,0 +1,1030 @@
+/* Palco — telas e navegação. */
+import { musicas, audios, repertorios, uid, pedirPersistencia, espaco } from './db.js';
+import { motor } from './motor.js';
+import {
+  lerCifra, cifraHtml, acordesDaCifra, transporTom, lerLRC, escreverLRC, temSync,
+  idYouTube, fichaYouTube, buscarLetras, tipoDaPista, ICONES, ESTILOS, formatarTempo, semAcento, esc,
+} from './musica.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const tela = $('#tela');
+const prefs = {
+  get(k, d) { try { const v = localStorage.getItem('palco.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { localStorage.setItem('palco.' + k, JSON.stringify(v)); },
+};
+
+/* ---------------- avisos e janelas ---------------- */
+let avisoT = 0;
+function aviso(txt, ms = 2600) {
+  const a = $('#aviso');
+  a.textContent = txt; a.classList.add('on');
+  clearTimeout(avisoT); avisoT = setTimeout(() => a.classList.remove('on'), ms);
+}
+function janela(html, { fechavel = true, classe = '' } = {}) {
+  const c = $('#camada');
+  c.innerHTML = `<div class="janela ${classe}" role="dialog" aria-modal="true">${html}</div>`;
+  c.hidden = false;
+  const fechar = () => { c.hidden = true; c.innerHTML = ''; c.onclick = null; };
+  c.onclick = e => { if (fechavel && (e.target === c || e.target.closest('[data-fechar]'))) fechar(); };
+  return { el: c.firstElementChild, fechar };
+}
+function confirmar(txt, sim = 'Confirmar') {
+  return new Promise(ok => {
+    const j = janela(`<p class="j-txt">${esc(txt)}</p><div class="j-bts"><button class="bt" data-fechar>Cancelar</button><button class="bt bt-perigo" data-sim>${esc(sim)}</button></div>`);
+    j.el.querySelector('[data-sim]').onclick = () => { j.fechar(); ok(true); };
+    const c = $('#camada'); const old = c.onclick;
+    c.onclick = e => { if (e.target === c || e.target.closest('[data-fechar]')) { old(e); ok(false); } };
+  });
+}
+function perguntar(titulo, valor = '', rot = 'Salvar') {
+  return new Promise(ok => {
+    const j = janela(`<h3>${esc(titulo)}</h3><input class="campo" value="${esc(valor)}"><div class="j-bts"><button class="bt" data-fechar>Cancelar</button><button class="bt bt-pri" data-sim>${esc(rot)}</button></div>`);
+    const inp = j.el.querySelector('input'); inp.focus(); inp.select();
+    const vai = () => { const v = inp.value.trim(); j.fechar(); ok(v || null); };
+    j.el.querySelector('[data-sim]').onclick = vai;
+    inp.onkeydown = e => { if (e.key === 'Enter') vai(); };
+  });
+}
+
+/* ---------------- estado do player ---------------- */
+const P = {
+  musica: null,       // música carregada no motor
+  aj: null,           // ajustes da música (tom, velocidade, mixer)
+  carregando: false,
+  aba: prefs.get('aba', 'letra'),
+  linhas: [],         // letra sincronizada
+  linhaAtual: -1,
+  sync: null,         // modo de sincronizar a letra
+  rep: null,          // repertório em execução {id, musicas, i}
+};
+const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1 });
+
+let salvarAjT = 0;
+function salvarAjustes() {
+  clearTimeout(salvarAjT);
+  salvarAjT = setTimeout(() => { if (P.musica) { P.musica.ajustes = P.aj; musicas.salvar(P.musica); } }, 600);
+}
+
+async function abrirNoMotor(m) {
+  if (P.musica && P.musica.id === m.id) { P.musica = m; P.linhas = lerLRC(m.lrc); P.linhaAtual = -1; return; }
+  motor.pausar();
+  P.carregando = true;
+  P.musica = m;
+  P.aj = Object.assign(ajPadrao(), m.ajustes || {});
+  P.linhas = lerLRC(m.lrc);
+  P.linhaAtual = -1;
+  P.sync = null;
+  const barra = $('#carregando');
+  try {
+    await motor.carregar(m, (i, n) => { if (barra) barra.textContent = `Abrindo pista ${i + 1} de ${n}…`; });
+    motor.parametros({ semis: P.aj.semis, tempo: P.aj.tempo });
+    motor.mixer(m.pistas, P.aj);
+  } catch (e) {
+    P.musica = null;
+    throw e;
+  } finally { P.carregando = false; }
+  sessaoMidia();
+}
+
+function tomAtual() {
+  const m = P.musica; if (!m) return '';
+  return m.tom ? transporTom(m.tom, P.aj.semis) : '';
+}
+function batidaSeg() {
+  const bpm = P.musica && P.musica.bpm;
+  return (bpm ? 60 / bpm : 0.7) / (P.aj ? P.aj.tempo : 1);
+}
+async function tocarPausar() {
+  if (!P.musica || P.carregando) return;
+  if (motor.estado.tocando || motor.estado.contagem) { motor.pausar(); motor.estado.contagem = 0; atualizarTransporte(); return; }
+  const cont = prefs.get('contagem', true) && motor.estado.pos < 0.3 ? prefs.get('batidas', 4) : 0;
+  await motor.tocar({ contagem: cont, batida: batidaSeg() });
+  manterTelaAcesa(true);
+  atualizarTransporte();
+}
+
+/* tela acesa enquanto toca */
+let wake = null;
+async function manterTelaAcesa(on) {
+  try {
+    if (on && !wake && 'wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    else if (!on && wake) { await wake.release(); wake = null; }
+  } catch { }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && motor.estado.tocando) manterTelaAcesa(true); });
+
+function sessaoMidia() {
+  if (!('mediaSession' in navigator) || !P.musica) return;
+  const m = P.musica;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: m.titulo, artist: m.artista || '', album: 'Palco', artwork: m.capa ? [{ src: m.capa, sizes: '480x360', type: 'image/jpeg' }] : [] });
+  navigator.mediaSession.setActionHandler('play', () => { if (!motor.estado.tocando) tocarPausar(); });
+  navigator.mediaSession.setActionHandler('pause', () => { if (motor.estado.tocando) tocarPausar(); });
+  navigator.mediaSession.setActionHandler('seekbackward', () => motor.ir(Math.max(0, motor.estado.pos - 10)));
+  navigator.mediaSession.setActionHandler('seekforward', () => motor.ir(motor.estado.pos + 10));
+  try { navigator.mediaSession.setActionHandler('nexttrack', P.rep ? () => passoRepertorio(1) : null); } catch { }
+  try { navigator.mediaSession.setActionHandler('previoustrack', P.rep ? () => passoRepertorio(-1) : null); } catch { }
+}
+
+/* ---------------- eventos do motor ---------------- */
+let rafPedido = false;
+motor.ouvir(m => {
+  if (m.type === 'count') mostrarContagem(m.beat, m.of);
+  if (m.type === 'ended') { manterTelaAcesa(false); aoTerminar(); }
+  if (!rafPedido) { rafPedido = true; requestAnimationFrame(() => { rafPedido = false; atualizarTransporte(); }); }
+});
+
+function mostrarContagem(beat, of) {
+  let el = $('#contagem');
+  if (!beat) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'contagem'; document.body.appendChild(el); }
+  el.innerHTML = `<b>${beat}</b><small>de ${of}</small>`;
+  el.classList.remove('pulso'); void el.offsetWidth; el.classList.add('pulso');
+}
+
+function aoTerminar() {
+  atualizarTransporte();
+  if (P.rep && P.rep.i < P.rep.musicas.length - 1) {
+    if (prefs.get('seguir', false)) passoRepertorio(1, true);
+    else aviso('Fim da música. Toque em “Próxima” para seguir o repertório.', 4000);
+  }
+}
+
+function atualizarTransporte() {
+  const e = motor.estado;
+  for (const el of $$('[data-pos]')) el.textContent = formatarTempo(e.pos);
+  for (const el of $$('[data-dur]')) el.textContent = formatarTempo(e.dur);
+  for (const el of $$('input[data-barra]')) if (!el.matches(':active')) { el.max = e.dur || 1; el.value = e.pos; el.style.setProperty('--p', (e.dur ? e.pos / e.dur * 100 : 0) + '%'); }
+  const tocando = e.tocando || !!e.contagem;
+  for (const el of $$('[data-acao="tocar"]')) { el.classList.toggle('tocando', tocando); el.setAttribute('aria-label', tocando ? 'Pausar' : 'Tocar'); }
+  const mini = $('#mini');
+  if (mini && !mini.hidden) mini.classList.toggle('tocando', tocando);
+  atualizarLetra();
+  rolarCifra();
+}
+
+/* ---------------- letra sincronizada ---------------- */
+function atualizarLetra() {
+  if (!P.linhas.length) return;
+  const t = motor.estado.pos + (P.aj ? P.aj.atraso : 0);
+  let i = -1;
+  for (let k = 0; k < P.linhas.length; k++) { if (P.linhas[k].t <= t + 0.05) i = k; else break; }
+  if (i === P.linhaAtual) return;
+  P.linhaAtual = i;
+  for (const box of $$('.letra-sync')) {
+    const els = box.children;
+    for (let k = 0; k < els.length; k++) els[k].className = k === i ? 'l-atual' : k < i ? 'l-passou' : '';
+    const el = els[Math.max(0, i)];
+    if (el && !box.dataset.mexendo) {
+      const alvo = el.offsetTop - box.clientHeight * 0.35;
+      box.scrollTo({ top: alvo, behavior: 'smooth' });
+    }
+  }
+}
+function rolarCifra() {
+  if (!prefs.get('rolarCifra', true)) return;
+  for (const box of $$('.cifra-auto')) {
+    if (box.dataset.mexendo || !motor.estado.tocando) continue;
+    const e = motor.estado;
+    const f = e.dur ? Math.min(1, Math.max(0, (e.pos - 4) / (e.dur - 8))) : 0;
+    box.scrollTop = f * (box.scrollHeight - box.clientHeight);
+  }
+}
+// enquanto a pessoa rola com o dedo, a rolagem automática espera
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest('.letra-sync, .cifra-auto'); if (!b) return;
+  b.dataset.mexendo = 1; clearTimeout(b._t);
+}, true);
+document.addEventListener('pointerup', e => {
+  const b = e.target.closest('.letra-sync, .cifra-auto'); if (!b) return;
+  clearTimeout(b._t); b._t = setTimeout(() => delete b.dataset.mexendo, 2500);
+}, true);
+document.addEventListener('wheel', e => {
+  const b = e.target.closest && e.target.closest('.letra-sync, .cifra-auto'); if (!b) return;
+  b.dataset.mexendo = 1; clearTimeout(b._t); b._t = setTimeout(() => delete b.dataset.mexendo, 2500);
+}, { passive: true });
+
+/* ---------------- rotas ---------------- */
+const rotas = [
+  [/^#?\/?$/, telaMusicas],
+  [/^#\/m\/(.+)$/, telaPlayer],
+  [/^#\/nova$/, () => telaForm(null)],
+  [/^#\/editar\/(.+)$/, telaForm],
+  [/^#\/repertorios$/, telaRepertorios],
+  [/^#\/r\/(.+)$/, telaRepertorio],
+  [/^#\/palco\/(.+)$/, telaPalco],
+  [/^#\/ajustes$/, telaAjustes],
+];
+let saindo = null;
+async function rotear() {
+  if (saindo) { try { saindo(); } catch { } saindo = null; }
+  const h = location.hash || '#/';
+  document.body.dataset.tela = '';
+  tela.onclick = tela.oninput = tela.onchange = null;
+  for (const [re, fn] of rotas) {
+    const m = h.match(re);
+    if (m) {
+      try { await fn(...m.slice(1).map(decodeURIComponent)); }
+      catch (e) { console.error(e); tela.innerHTML = `<div class="vazio"><p>Algo deu errado: ${esc(e.message)}</p><a class="bt" href="#/">Voltar</a></div>`; }
+      break;
+    }
+  }
+  const aba = h.startsWith('#/repertorios') || h.startsWith('#/r/') ? 'repertorios' : h.startsWith('#/nova') ? 'nova' : h.startsWith('#/ajustes') ? 'ajustes' : 'musicas';
+  for (const a of $$('#abas a')) a.classList.toggle('on', a.dataset.aba === aba);
+  miniPlayer();
+}
+window.addEventListener('hashchange', rotear);
+
+function miniPlayer() {
+  const mini = $('#mini');
+  const naTela = /^#\/(m|palco)\//.test(location.hash);
+  if (!P.musica || naTela) { mini.hidden = true; return; }
+  mini.hidden = false;
+  mini.innerHTML = `<button class="bt-play mini-play" data-acao="tocar" aria-label="Tocar"></button>
+    <a href="#/m/${encodeURIComponent(P.musica.id)}" class="mini-info"><b>${esc(P.musica.titulo)}</b><span>${esc(P.musica.artista || '')} · <span data-pos></span></span></a>`;
+  atualizarTransporte();
+}
+
+/* ---------------- Músicas ---------------- */
+async function telaMusicas() {
+  P.rep = null; // aberta pela lista, a música toca fora do repertório
+  const lista = await musicas.todas();
+  const filtro = prefs.get('filtroEstilo', '');
+  const estilos = [...new Set(lista.map(m => m.estilo).filter(Boolean))];
+  tela.innerHTML = `
+    <header class="topo">
+      <div class="marca"><img class="logo" src="icons/favicon.svg" alt=""><div><h1>Palco</h1><p>sua banda no bolso</p></div></div>
+    </header>
+    <div class="busca"><input type="search" id="q" placeholder="Buscar música ou cantor" autocomplete="off"></div>
+    ${estilos.length > 1 ? `<div class="chips">${['', ...estilos].map(e => `<button class="chip${e === filtro ? ' on' : ''}" data-estilo="${esc(e)}">${e ? esc(e) : 'Todas'}</button>`).join('')}</div>` : ''}
+    <ul class="lista" id="lista"></ul>
+    ${lista.length ? '' : `
+      <div class="vazio boas-vindas">
+        <h2>A banda completa no seu celular</h2>
+        <p>Cadastre suas músicas com as pistas separadas (VS) ou deixe a IA separar voz, bateria, baixo e harmonia de um áudio. Depois é só tirar o que quiser, mudar o tom e cantar com a letra na tela.</p>
+        <div class="bts-col">
+          <a class="bt bt-pri" href="#/nova">＋ Adicionar música</a>
+          <button class="bt" data-acao="demo">Experimentar com a música de demonstração</button>
+        </div>
+      </div>`}`;
+  const q = $('#q');
+  const desenhar = () => {
+    const t = semAcento(q.value);
+    const f = prefs.get('filtroEstilo', '');
+    const itens = lista.filter(m => (!f || m.estilo === f) && (!t || semAcento(m.titulo + ' ' + (m.artista || '')).includes(t)));
+    $('#lista').innerHTML = itens.map(m => `
+      <li><a href="#/m/${encodeURIComponent(m.id)}" class="item">
+        <span class="capa">${m.capa ? `<img src="${esc(m.capa)}" alt="" loading="lazy">` : `<i>${esc((m.titulo || '?')[0])}</i>`}</span>
+        <span class="item-txt"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.estilo ? ' · ' + esc(m.estilo) : ''}</small></span>
+        <span class="item-meta">${m.tom ? `<em class="tom">${esc(m.tom)}</em>` : ''}<small>${(m.pistas || []).length} pistas</small></span>
+      </a></li>`).join('') || (lista.length ? '<li class="vazio-li">Nada encontrado.</li>' : '');
+  };
+  q.oninput = desenhar;
+  desenhar();
+  tela.onclick = async e => {
+    const c = e.target.closest('[data-estilo]');
+    if (c) { prefs.set('filtroEstilo', c.dataset.estilo); $$('.chip').forEach(x => x.classList.toggle('on', x === c)); desenhar(); }
+  };
+}
+
+async function criarDemonstracao() {
+  const j = janela(`<h3>Preparando a demonstração</h3><p class="j-txt" id="dstatus">Gravando…</p><div class="progresso"><i style="width:30%"></i></div>`, { fechavel: false });
+  try {
+    const { criarDemo } = await import('./demo.js');
+    const m = await criarDemo(t => { const s = $('#dstatus'); if (s) s.textContent = t; });
+    j.fechar();
+    location.hash = '#/m/' + encodeURIComponent(m.id);
+  } catch (e) { j.fechar(); aviso('Não foi possível criar a demonstração: ' + e.message, 5000); }
+}
+
+/* ---------------- Player ---------------- */
+async function telaPlayer(id) {
+  const m = await musicas.pegar(id);
+  if (!m) { tela.innerHTML = `<div class="vazio"><p>Música não encontrada.</p><a class="bt" href="#/">Voltar</a></div>`; return; }
+  document.body.dataset.tela = 'player';
+  if (P.rep) { const i = P.rep.musicas.indexOf(id); if (i < 0) P.rep = null; else P.rep.i = i; }
+  tela.innerHTML = `<div class="player">
+    <header class="p-topo">
+      <a class="bt-ic" href="${P.rep ? '#/r/' + encodeURIComponent(P.rep.id) : '#/'}" aria-label="Voltar">‹</a>
+      <div class="p-tit"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></div>
+      <button class="bt-ic" data-acao="menu" aria-label="Mais opções">⋯</button>
+    </header>
+    <div class="p-abas" role="tablist">
+      ${['letra', 'cifra', 'video'].map(a => `<button role="tab" data-aba-p="${a}" class="${P.aba === a ? 'on' : ''}">${{ letra: 'Letra', cifra: 'Cifra', video: 'Vídeo' }[a]}</button>`).join('')}
+    </div>
+    <section class="p-corpo" id="corpo"><div class="vazio" id="carregando">Abrindo as pistas…</div></section>
+    <div class="dock" id="dock"></div>
+  </div>`;
+  try { await abrirNoMotor(m); }
+  catch (e) { $('#corpo').innerHTML = `<div class="vazio"><p>${esc(e.message)}</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a></div>`; return; }
+  desenharCorpo();
+  desenharDock();
+  atualizarTransporte();
+  tela.onclick = cliquePlayer;
+  tela.oninput = inputPlayer;
+  const tecla = e => teclasPlayer(e);
+  document.addEventListener('keydown', tecla);
+  saindo = () => { document.removeEventListener('keydown', tecla); if (P.sync) P.sync = null; };
+}
+
+function desenharCorpo() {
+  const m = P.musica, c = $('#corpo');
+  if (!c || !m) return;
+  P.linhaAtual = -1;
+  if (P.sync) { desenharSync(); return; }
+  if (P.aba === 'letra') {
+    if (P.linhas.length) {
+      c.innerHTML = `<ol class="letra-sync" style="--fs:${P.aj.fonte}">${P.linhas.map((l, i) => `<li data-i="${i}">${esc(l.txt) || '<span class="pausa">♪</span>'}</li>`).join('')}</ol>`;
+    } else if (m.letra) {
+      c.innerHTML = `<div class="letra-livre" style="--fs:${P.aj.fonte}">${esc(m.letra).replace(/\n/g, '<br>')}</div>
+        <div class="dica">A letra ainda não acompanha a música. <button class="link" data-acao="sincronizar">Sincronizar agora</button></div>`;
+    } else {
+      c.innerHTML = `<div class="vazio"><p>Esta música ainda não tem letra.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Adicionar letra</a></div>`;
+    }
+  } else if (P.aba === 'cifra') {
+    if (m.cifra) {
+      const acs = acordesDaCifra(m.cifra, P.aj.semis, m.tom);
+      c.innerHTML = `<div class="faixa-ac">${acs.map(a => `<span>${esc(a)}</span>`).join('')}</div>
+        <div class="cifra cifra-auto" style="--fs:${P.aj.fonte}">${cifraHtml(m.cifra, P.aj.semis, m.tom)}</div>`;
+    } else {
+      c.innerHTML = `<div class="vazio"><p>Esta música ainda não tem cifra.</p><p class="sub">Copie a cifra de onde quiser (acordes na linha de cima) e cole em Editar.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar cifra</a></div>`;
+    }
+  } else if (P.aba === 'video') {
+    c.innerHTML = m.youtube
+      ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${esc(m.youtube)}?rel=0" title="Vídeo de referência" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe></div>
+         <p class="dica">Vídeo de referência, tocado pelo próprio YouTube. A banda do Palco toca só as pistas que você guardou.</p>`
+      : `<div class="vazio"><p>Sem vídeo de referência.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar link do YouTube</a></div>`;
+  }
+  atualizarLetra();
+}
+
+function desenharDock() {
+  const d = $('#dock'); if (!d || !P.musica) return;
+  const m = P.musica, aj = P.aj;
+  const tom = tomAtual();
+  d.innerHTML = `
+    <div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
+    <div class="controles">
+      <div class="ctl-tom">
+        <button class="bt-red" data-acao="tom" data-d="-1" aria-label="Baixar meio tom">−</button>
+        <div class="tom-vis"><small>Tom</small><b>${tom ? esc(tom) : (aj.semis > 0 ? '+' : '') + aj.semis}</b>${tom && aj.semis ? `<small>${aj.semis > 0 ? '+' : ''}${aj.semis / 2} tom</small>` : '<small>&nbsp;</small>'}</div>
+        <button class="bt-red" data-acao="tom" data-d="1" aria-label="Subir meio tom">+</button>
+      </div>
+      <div class="ctl-play">
+        <button class="bt-red" data-acao="voltar" aria-label="Voltar 10 segundos">↺</button>
+        <button class="bt-play" data-acao="tocar" aria-label="Tocar"></button>
+        <button class="bt-red" data-acao="avancar" aria-label="Avançar 10 segundos">↻</button>
+      </div>
+      <div class="ctl-vel">
+        <button class="bt-red" data-acao="vel" data-d="-1" aria-label="Mais devagar">−</button>
+        <div class="tom-vis"><small>Veloc.</small><b>${Math.round(aj.tempo * 100)}%</b><small>${m.bpm ? Math.round(m.bpm * aj.tempo) + ' bpm' : '&nbsp;'}</small></div>
+        <button class="bt-red" data-acao="vel" data-d="1" aria-label="Mais rápido">+</button>
+      </div>
+    </div>
+    <div class="mixer" id="mixer">${mixerHtml()}</div>
+    ${P.rep ? `<div class="rep-nav"><button class="bt" data-acao="rep" data-d="-1" ${P.rep.i ? '' : 'disabled'}>‹ Anterior</button><span>${P.rep.i + 1} de ${P.rep.musicas.length}</span><button class="bt" data-acao="rep" data-d="1" ${P.rep.i < P.rep.musicas.length - 1 ? '' : 'disabled'}>Próxima ›</button></div>` : ''}`;
+  atualizarTransporte();
+}
+
+function mixerHtml() {
+  const m = P.musica, aj = P.aj;
+  const algumSolo = m.pistas.some(p => aj.solo[p.id]);
+  if (!prefs.get('mixerAberto', false)) {
+    return `<div class="pads">${m.pistas.map(p => {
+      const calado = aj.mudo[p.id] || (algumSolo && !aj.solo[p.id]);
+      return `<button class="pad${calado ? ' fora' : ''}" data-pista="${esc(p.id)}" data-acao="mudo" aria-pressed="${!calado}" title="${calado ? 'Pôr de volta' : 'Tirar'} ${esc(p.nome)}">
+        <span>${ICONES[p.tipo] || '🎵'}</span><b>${esc(p.nome)}</b><small>${aj.mudo[p.id] ? 'fora' : algumSolo && !aj.solo[p.id] ? 'calada' : aj.solo[p.id] ? 'só ela' : 'tocando'}</small></button>`;
+    }).join('')}</div>
+    <button class="mixer-abrir" data-acao="mixer-abrir">🎚 Volumes e solo ▾</button>`;
+  }
+  return `<button class="mixer-abrir" data-acao="mixer-abrir">🎚 Fechar volumes ▴</button>` + m.pistas.map(p => {
+    const v = aj.vol[p.id] != null ? aj.vol[p.id] : 1;
+    const calado = aj.mudo[p.id] || (algumSolo && !aj.solo[p.id]);
+    return `<div class="canal${calado ? ' calado' : ''}" data-pista="${esc(p.id)}">
+      <span class="c-ic">${ICONES[p.tipo] || '🎵'}</span>
+      <span class="c-nome">${esc(p.nome)}</span>
+      <button class="c-bt${aj.mudo[p.id] ? ' on' : ''}" data-acao="mudo" title="Tirar a pista (mudo)">${aj.mudo[p.id] ? 'Fora' : 'Tirar'}</button>
+      <button class="c-bt c-solo${aj.solo[p.id] ? ' on' : ''}" data-acao="solo" title="Escutar só esta">Só</button>
+      <input type="range" class="c-vol" min="0" max="1.25" step="0.01" value="${v}" data-vol aria-label="Volume de ${esc(p.nome)}" style="--p:${v / 1.25 * 100}%">
+    </div>`;
+  }).join('');
+}
+
+async function cliquePlayer(e) {
+  const ab = e.target.closest('[data-aba-p]');
+  if (ab) { P.aba = ab.dataset.abaP; prefs.set('aba', P.aba); $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b === ab)); desenharCorpo(); return; }
+  const li = e.target.closest('.letra-sync li');
+  if (li && !P.sync) { const l = P.linhas[+li.dataset.i]; if (l) { motor.ir(Math.max(0, l.t - (P.aj.atraso || 0) - 0.3)); P.linhaAtual = -2; } return; }
+  const b = e.target.closest('[data-acao]'); if (!b) return;
+  const aj = P.aj, m = P.musica;
+  switch (b.dataset.acao) {
+    case 'tocar': await tocarPausar(); break;
+    case 'voltar': motor.ir(Math.max(0, motor.estado.pos - 10)); break;
+    case 'avancar': motor.ir(Math.min(motor.estado.dur - 0.5, motor.estado.pos + 10)); break;
+    case 'tom':
+      aj.semis = Math.max(-8, Math.min(8, aj.semis + +b.dataset.d));
+      motor.parametros({ semis: aj.semis }); salvarAjustes(); desenharDock();
+      if (P.aba === 'cifra') desenharCorpo();
+      break;
+    case 'vel':
+      aj.tempo = Math.round(Math.max(0.5, Math.min(1.5, aj.tempo + 0.05 * +b.dataset.d)) * 100) / 100;
+      motor.parametros({ tempo: aj.tempo }); salvarAjustes(); desenharDock();
+      break;
+    case 'mudo': case 'solo': {
+      const id = b.closest('[data-pista]').dataset.pista;
+      const obj = b.dataset.acao === 'mudo' ? aj.mudo : aj.solo;
+      if (obj[id]) delete obj[id]; else obj[id] = true;
+      motor.mixer(m.pistas, aj); salvarAjustes();
+      $('#mixer').innerHTML = mixerHtml();
+      break;
+    }
+    case 'mixer-abrir': prefs.set('mixerAberto', !prefs.get('mixerAberto', false)); $('#mixer').innerHTML = mixerHtml(); break;
+    case 'rep': passoRepertorio(+b.dataset.d); break;
+    case 'menu': menuMusica(); break;
+    case 'sincronizar': iniciarSync(); break;
+    case 'sync-marcar': marcarSync(); break;
+    case 'sync-desfazer': desfazerSync(); break;
+    case 'sync-salvar': salvarSync(); break;
+    case 'sync-sair': P.sync = null; motor.pausar(); desenharCorpo(); break;
+  }
+}
+
+function inputPlayer(e) {
+  const t = e.target;
+  if (t.matches('[data-barra]')) { motor.ir(+t.value); t.style.setProperty('--p', t.value / t.max * 100 + '%'); P.linhaAtual = -2; return; }
+  if (t.matches('[data-vol]')) {
+    const id = t.closest('[data-pista]').dataset.pista;
+    P.aj.vol[id] = +t.value; t.style.setProperty('--p', t.value / 1.25 * 100 + '%');
+    motor.mixer(P.musica.pistas, P.aj); salvarAjustes();
+  }
+}
+
+function teclasPlayer(e) {
+  if (e.target.closest('input, textarea, select') || !$('#camada').hidden) return;
+  if (P.sync && (e.key === 'Enter' || e.key === 'ArrowDown')) { e.preventDefault(); marcarSync(); return; }
+  if (e.key === ' ' || e.key === 'k') { e.preventDefault(); tocarPausar(); }
+  else if (e.key === 'ArrowLeft') motor.ir(Math.max(0, motor.estado.pos - 5));
+  else if (e.key === 'ArrowRight') motor.ir(motor.estado.pos + 5);
+  else if (e.key === '+' || e.key === '=') $('[data-acao="tom"][data-d="1"]')?.click();
+  else if (e.key === '-') $('[data-acao="tom"][data-d="-1"]')?.click();
+  else if (e.key === 'PageDown' && P.rep) passoRepertorio(1);
+  else if (e.key === 'PageUp' && P.rep) passoRepertorio(-1);
+}
+
+function menuMusica() {
+  const m = P.musica, aj = P.aj;
+  const j = janela(`
+    <h3>${esc(m.titulo)}</h3>
+    <div class="menu">
+      <a class="mi" href="#/editar/${encodeURIComponent(m.id)}" data-fechar>✎ Editar música, letra e cifra</a>
+      <div class="mi mi-linha">Tamanho do texto <span><button class="bt-red" data-f="-1">A−</button><button class="bt-red" data-f="1">A+</button></span></div>
+      ${P.linhas.length ? `<div class="mi mi-linha">Letra <span><button class="bt-red" data-a="-1" title="Letra mais cedo">−¼s</button><b id="atr">${aj.atraso > 0 ? '+' : ''}${aj.atraso.toFixed(2)}s</b><button class="bt-red" data-a="1" title="Letra mais tarde">+¼s</button></span></div>
+      <button class="mi" data-acao2="ressync">⟲ Sincronizar a letra de novo</button>` : ''}
+      <button class="mi" data-acao2="zerar">↺ Voltar tom, velocidade e mixer ao normal</button>
+      <button class="mi" data-acao2="addrep">☰ Pôr num repertório</button>
+      <button class="mi" data-acao2="exportar">⇪ Exportar música (para outro aparelho)</button>
+      <button class="mi mi-perigo" data-acao2="apagar">🗑 Apagar música</button>
+    </div>
+    <div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
+  j.el.onclick = async e => {
+    const f = e.target.closest('[data-f]');
+    if (f) { aj.fonte = Math.max(0.7, Math.min(2, Math.round((aj.fonte + 0.1 * +f.dataset.f) * 10) / 10)); salvarAjustes(); desenharCorpo(); return; }
+    const a = e.target.closest('[data-a]');
+    if (a) { aj.atraso = Math.round((aj.atraso + 0.25 * +a.dataset.a) * 100) / 100; $('#atr').textContent = `${aj.atraso > 0 ? '+' : ''}${aj.atraso.toFixed(2)}s`; P.linhaAtual = -2; salvarAjustes(); atualizarLetra(); return; }
+    const b = e.target.closest('[data-acao2]'); if (!b) return;
+    const acao = b.dataset.acao2;
+    j.fechar();
+    if (acao === 'zerar') {
+      P.aj = Object.assign(ajPadrao(), { fonte: aj.fonte, atraso: aj.atraso });
+      motor.parametros({ semis: 0, tempo: 1 }); motor.mixer(m.pistas, P.aj); salvarAjustes(); desenharDock(); desenharCorpo();
+    } else if (acao === 'ressync') iniciarSync();
+    else if (acao === 'addrep') escolherRepertorio(m.id);
+    else if (acao === 'exportar') exportarMusicas([m.id], `${m.titulo}`);
+    else if (acao === 'apagar') {
+      if (await confirmar(`Apagar “${m.titulo}” e as pistas guardadas no aparelho?`, 'Apagar')) {
+        motor.pausar(); P.musica = null;
+        await musicas.apagar(m.id); aviso('Música apagada.'); location.hash = '#/';
+      }
+    }
+  };
+}
+
+/* ---- sincronizar a letra tocando ---- */
+function iniciarSync() {
+  const m = P.musica;
+  const texto = m.letra || P.linhas.map(l => l.txt).join('\n');
+  const linhas = texto.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!linhas.length) { aviso('Adicione a letra primeiro (Editar).'); return; }
+  P.sync = { linhas, marcas: [] };
+  P.aba = 'letra';
+  $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b.dataset.abaP === 'letra'));
+  motor.pausar(); motor.ir(0);
+  desenharSync();
+}
+function desenharSync() {
+  const s = P.sync, c = $('#corpo');
+  const i = s.marcas.length;
+  c.innerHTML = `<div class="sync">
+    <p class="dica">Toque <b>Tocar</b> e, a cada linha que começa a ser cantada, toque em <b>Marcar</b> (ou Enter).</p>
+    <ol class="sync-lista">${s.linhas.map((l, k) => `<li class="${k < i ? 'l-passou' : k === i ? 'l-atual' : ''}">${s.marcas[k] != null ? `<small>${formatarTempo(s.marcas[k])}</small>` : ''}${esc(l)}</li>`).join('')}</ol>
+    <div class="sync-bts">
+      <button class="bt" data-acao="sync-desfazer" ${i ? '' : 'disabled'}>Desfazer</button>
+      <button class="bt bt-pri bt-grande" data-acao="sync-marcar" ${i < s.linhas.length ? '' : 'disabled'}>Marcar</button>
+      <button class="bt" data-acao="${i === s.linhas.length ? 'sync-salvar' : 'sync-sair'}">${i === s.linhas.length ? 'Salvar' : 'Sair'}</button>
+    </div></div>`;
+  const at = c.querySelector('.l-atual'); if (at) at.scrollIntoView({ block: 'center' });
+}
+function marcarSync() {
+  const s = P.sync; if (!s || s.marcas.length >= s.linhas.length) return;
+  s.marcas.push(Math.max(0, motor.estado.pos - 0.15));
+  if (s.marcas.length === s.linhas.length) aviso('Todas as linhas marcadas. Toque em Salvar.');
+  desenharSync();
+}
+function desfazerSync() {
+  const s = P.sync; if (!s || !s.marcas.length) return;
+  const t = s.marcas.pop();
+  motor.ir(Math.max(0, t - 2));
+  desenharSync();
+}
+async function salvarSync() {
+  const s = P.sync, m = P.musica;
+  m.lrc = escreverLRC(s.linhas.map((txt, k) => ({ t: s.marcas[k], txt })));
+  if (!m.letra) m.letra = s.linhas.join('\n');
+  P.linhas = lerLRC(m.lrc); P.sync = null; P.aj.atraso = 0;
+  m.ajustes = P.aj;
+  await musicas.salvar(m);
+  motor.pausar();
+  aviso('Letra sincronizada.');
+  desenharCorpo();
+}
+
+/* ---------------- Adicionar / editar ---------------- */
+async function telaForm(id) {
+  const m = id ? await musicas.pegar(id) : null;
+  if (id && !m) { location.hash = '#/'; return; }
+  const f = m ? structuredClone(m) : { titulo: '', artista: '', estilo: '', tom: '', bpm: '', youtube: '', letra: '', lrc: '', cifra: '', pistas: [] };
+  const novas = [];        // {file, nome, tipo}
+  let modo = 'vs';         // vs | ia | unico
+  let arquivoUnico = null;
+  const removidas = new Set();
+  tela.innerHTML = `
+    <header class="topo topo-form"><a class="bt-ic" href="${m ? '#/m/' + encodeURIComponent(m.id) : '#/'}" aria-label="Voltar">‹</a><h1>${m ? 'Editar música' : 'Nova música'}</h1></header>
+    <form class="form" id="form" autocomplete="off">
+      <fieldset>
+        <legend>Link do YouTube <small>(opcional)</small></legend>
+        <div class="linha-in"><input class="campo" name="yt" placeholder="https://youtu.be/…" value="${f.youtube ? 'https://youtu.be/' + esc(f.youtube) : ''}"><button type="button" class="bt" data-acao="yt">Buscar</button></div>
+        <p class="ajuda">Preenche título e cantor e procura a letra sincronizada. O áudio do YouTube não é baixado: a banda toca os arquivos que você escolher abaixo.</p>
+        <div id="ytficha"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Música</legend>
+        <label>Título<input class="campo" name="titulo" required value="${esc(f.titulo)}"></label>
+        <label>Cantor / banda<input class="campo" name="artista" value="${esc(f.artista || '')}"></label>
+        <div class="grade3">
+          <label>Estilo<select class="campo" name="estilo"><option value=""></option>${ESTILOS.map(e => `<option${e === f.estilo ? ' selected' : ''}>${e}</option>`).join('')}</select></label>
+          <label>Tom original<input class="campo" name="tom" placeholder="G, Am…" value="${esc(f.tom || '')}"></label>
+          <label>BPM<input class="campo" name="bpm" inputmode="numeric" placeholder="92" value="${esc(f.bpm || '')}"></label>
+        </div>
+        <div class="linha-in"><button type="button" class="bt bt-peq" data-acao="letras">Procurar letra na internet</button></div>
+        <div id="letras"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Áudio ${m ? '<small>(pistas atuais)</small>' : ''}</legend>
+        ${m ? `<ul class="pistas-ed" id="atuais">${f.pistas.map(p => `<li data-p="${esc(p.id)}"><span>${ICONES[p.tipo] || '🎵'}</span><input class="campo" value="${esc(p.nome)}" data-nome><button type="button" class="bt-ic" data-acao="rem" aria-label="Remover pista">✕</button></li>`).join('')}</ul><p class="ajuda">Para acrescentar pistas, escolha arquivos abaixo.</p>` : ''}
+        <div class="modos" role="radiogroup">
+          <label class="modo"><input type="radio" name="modo" value="vs" checked><span><b>Pistas separadas (VS)</b><small>Um arquivo por instrumento: voz, bateria, baixo, teclado…</small></span></label>
+          ${m ? '' : `<label class="modo"><input type="radio" name="modo" value="ia"><span><b>Um áudio só → separar com IA</b><small>A IA tira voz, bateria, baixo e harmonia de um MP3, no próprio aparelho. Baixa o modelo (166 MB) uma vez; leva alguns minutos por música.</small></span></label>
+          <label class="modo"><input type="radio" name="modo" value="unico"><span><b>Um áudio só, sem separar</b><small>Só tom, velocidade e letra. Bom para playbacks.</small></span></label>`}
+        </div>
+        <div id="arquivos"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Letra</legend>
+        <textarea class="campo" name="letra" rows="7" placeholder="Cole a letra (uma linha por verso). Se vier com tempos [00:12.30], ela já acompanha a música.">${esc(f.lrc || f.letra || '')}</textarea>
+      </fieldset>
+      <fieldset>
+        <legend>Cifra</legend>
+        <textarea class="campo mono" name="cifra" rows="8" placeholder="Cole a cifra com os acordes na linha de cima da letra.">${esc(f.cifra ? f.cifra : '')}</textarea>
+        <p class="ajuda">Os acordes mudam junto quando você muda o tom da música.</p>
+      </fieldset>
+      <div class="form-fim"><button class="bt bt-pri bt-grande" type="submit">${m ? 'Salvar alterações' : 'Salvar música'}</button></div>
+    </form>`;
+  const form = $('#form');
+
+  const desenharArquivos = () => {
+    const a = $('#arquivos');
+    if (modo === 'vs') {
+      a.innerHTML = `<label class="soltar"><input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac" multiple data-arq="vs"><span>Escolher arquivos das pistas</span></label>
+        <ul class="pistas-ed">${novas.map((p, i) => `<li data-n="${i}"><span>${ICONES[p.tipo] || '🎵'}</span><input class="campo" value="${esc(p.nome)}" data-nnome><button type="button" class="bt-ic" data-acao="remn" aria-label="Remover">✕</button></li>`).join('')}</ul>`;
+    } else {
+      a.innerHTML = `<label class="soltar"><input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac" data-arq="unico"><span>${arquivoUnico ? '✓ ' + esc(arquivoUnico.name) : 'Escolher o arquivo de áudio'}</span></label>`;
+    }
+  };
+  desenharArquivos();
+
+  form.onchange = e => {
+    const t = e.target;
+    if (t.name === 'modo') { modo = t.value; desenharArquivos(); return; }
+    if (t.dataset.arq === 'vs') {
+      for (const file of t.files) { const tp = tipoDaPista(file.name); novas.push({ file, nome: tp.nome, tipo: tp.tipo }); }
+      desenharArquivos();
+    } else if (t.dataset.arq === 'unico') { arquivoUnico = t.files[0] || null; desenharArquivos(); if (arquivoUnico && !form.titulo.value) form.titulo.value = arquivoUnico.name.replace(/\.[^.]+$/, ''); }
+  };
+  form.oninput = e => {
+    const t = e.target;
+    if (t.matches('[data-nnome]')) novas[+t.closest('[data-n]').dataset.n].nome = t.value;
+  };
+
+  let ytFicha = null;
+  const procurarLetras = async () => {
+    const box = $('#letras');
+    const titulo = form.titulo.value.trim(); if (!titulo) { aviso('Preencha o título.'); return; }
+    box.innerHTML = '<p class="ajuda">Procurando letras…</p>';
+    try {
+      const l = await buscarLetras(titulo, form.artista.value.trim());
+      if (!l.length) { box.innerHTML = '<p class="ajuda">Nenhuma letra encontrada na LRCLIB. Cole a letra abaixo.</p>'; return; }
+      box.innerHTML = `<p class="ajuda">Escolha a letra (LRCLIB, base aberta):</p><ul class="letras-res">${l.map((x, i) => `<li><button type="button" data-letra="${i}"><b>${esc(x.titulo)}</b><small>${esc(x.artista)}${x.duracao ? ' · ' + formatarTempo(x.duracao) : ''}</small>${x.lrc ? '<em>acompanha a música</em>' : '<em class="cinza">só texto</em>'}</button></li>`).join('')}</ul>`;
+      box.onclick = e => {
+        const b = e.target.closest('[data-letra]'); if (!b) return;
+        const x = l[+b.dataset.letra];
+        form.letra.value = x.lrc || x.texto;
+        if (!form.artista.value) form.artista.value = x.artista;
+        box.innerHTML = `<p class="ajuda ok">✓ Letra de “${esc(x.titulo)}” colocada abaixo${x.lrc ? ', já sincronizada' : ''}.</p>`;
+      };
+    } catch (e) { box.innerHTML = `<p class="ajuda">Sem conexão com a base de letras (${esc(e.message)}).</p>`; }
+  };
+
+  tela.onclick = async e => {
+    const b = e.target.closest('[data-acao]'); if (!b) return;
+    if (b.dataset.acao === 'yt') {
+      const vid = idYouTube(form.yt.value);
+      if (!vid) { aviso('Link do YouTube inválido.'); return; }
+      $('#ytficha').innerHTML = '<p class="ajuda">Buscando o vídeo…</p>';
+      try {
+        ytFicha = await fichaYouTube(vid); ytFicha.id = vid;
+        $('#ytficha').innerHTML = `<div class="ytficha"><img src="${esc(ytFicha.capa)}" alt=""><div><b>${esc(ytFicha.video)}</b><small>${esc(ytFicha.canal)}</small></div></div>`;
+        if (!form.titulo.value || !m) form.titulo.value = ytFicha.titulo;
+        if (!form.artista.value || !m) form.artista.value = ytFicha.artista;
+        procurarLetras();
+      } catch (err) { $('#ytficha').innerHTML = `<p class="ajuda">${esc(err.message)}</p>`; }
+    } else if (b.dataset.acao === 'letras') procurarLetras();
+    else if (b.dataset.acao === 'remn') { novas.splice(+b.closest('[data-n]').dataset.n, 1); desenharArquivos(); }
+    else if (b.dataset.acao === 'rem') { const li = b.closest('[data-p]'); removidas.add(li.dataset.p); li.remove(); }
+  };
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const titulo = form.titulo.value.trim();
+    if (!titulo) { aviso('Preencha o título.'); return; }
+    const restantes = f.pistas.filter(p => !removidas.has(p.id));
+    if (!restantes.length && modo === 'vs' && !novas.length) { aviso('Escolha os arquivos de áudio.'); return; }
+    if ((modo === 'ia' || modo === 'unico') && !arquivoUnico) { aviso('Escolha o arquivo de áudio.'); return; }
+    // dados básicos
+    const vid = idYouTube(form.yt.value);
+    const letra = form.letra.value.trim();
+    const cif = form.cifra.value.trim() ? lerCifra(form.cifra.value) : { texto: '', tom: '' };
+    const dados = {
+      id: m ? m.id : uid('m-'), criado: m ? m.criado : Date.now(),
+      titulo, artista: form.artista.value.trim(), estilo: form.estilo.value,
+      tom: form.tom.value.trim() || cif.tom || '', bpm: +form.bpm.value || 0,
+      youtube: vid || '', capa: vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : (m ? m.capa || '' : ''),
+      lrc: temSync(letra) ? letra : '',
+      letra: temSync(letra) ? lerLRC(letra).map(l => l.txt).join('\n') : letra,
+      cifra: cif.texto,
+      ajustes: m ? m.ajustes || {} : {},
+    };
+    // nomes editados das pistas atuais
+    for (const inp of $$('#atuais [data-p]')) { const p = restantes.find(x => x.id === inp.dataset.p); if (p) p.nome = $('[data-nome]', inp).value.trim() || p.nome; }
+    for (const p of f.pistas) if (removidas.has(p.id)) await audios.apagar(p.audio);
+    dados.pistas = restantes;
+
+    if (modo === 'ia') {
+      const pistas = await separarComTela(arquivoUnico);
+      if (!pistas) return;
+      dados.pistas = pistas;
+    } else if (modo === 'unico') {
+      const audio = await audios.salvar(arquivoUnico);
+      dados.pistas = [{ id: uid('p'), nome: 'Música completa', tipo: 'mix', audio }];
+    } else {
+      for (const n of novas) {
+        const audio = await audios.salvar(n.file);
+        dados.pistas.push({ id: uid('p'), nome: n.nome || 'Pista', tipo: n.tipo, audio });
+      }
+    }
+    await musicas.salvar(dados);
+    pedirPersistencia();
+    if (P.musica && P.musica.id === dados.id) { motor.pausar(); P.musica = null; }
+    aviso(m ? 'Alterações salvas.' : 'Música salva.');
+    location.hash = '#/m/' + encodeURIComponent(dados.id);
+  };
+}
+
+async function separarComTela(arquivo) {
+  const { separarArquivo } = await import('./separar.js');
+  const j = janela(`<h3>Separando as pistas com IA</h3>
+    <p class="j-txt" id="sstatus">Preparando…</p>
+    <div class="progresso"><i id="sbarra" style="width:0%"></i></div>
+    <p class="ajuda" id="sdet"></p>
+    <p class="ajuda">Deixe esta tela aberta. No computador é bem mais rápido que no celular.</p>
+    <div class="j-bts"><button class="bt" data-cancelar>Cancelar</button></div>`, { fechavel: false });
+  const tarefa = separarArquivo(arquivo, {
+    status: t => { const s = $('#sstatus'); if (s) s.textContent = t; },
+    download: (a, t) => { $('#sbarra').style.width = (a / t * 100).toFixed(1) + '%'; $('#sdet').textContent = `${(a / 1048576).toFixed(0)} de ${(t / 1048576).toFixed(0)} MB`; },
+    progresso: (a, t, resta, prov) => {
+      $('#sbarra').style.width = (a / t * 100).toFixed(1) + '%';
+      $('#sdet').textContent = `Trecho ${a} de ${t} · faltam ~${formatarTempo(resta)} · ${prov === 'webgpu' ? 'placa de vídeo' : 'processador'}`;
+    },
+  });
+  let cancelado = false;
+  j.el.querySelector('[data-cancelar]').onclick = () => { cancelado = true; tarefa.cancelar(); j.fechar(); aviso('Separação cancelada.'); };
+  try {
+    const pistas = await tarefa.promessa;
+    j.fechar();
+    return pistas;
+  } catch (e) {
+    if (!cancelado) { j.fechar(); janela(`<h3>Não deu para separar</h3><p class="j-txt">${esc(e.message)}</p><p class="ajuda">Tente num computador com Chrome ou Edge atualizado, ou use a opção “Um áudio só, sem separar”.</p><div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`); }
+    return null;
+  }
+}
+
+/* ---------------- Repertórios ---------------- */
+async function telaRepertorios() {
+  const lista = await repertorios.todos();
+  tela.innerHTML = `
+    <header class="topo"><h1>Repertórios</h1><button class="bt bt-pri bt-peq" data-acao="novo">＋ Novo</button></header>
+    <p class="sub-topo">Monte a sequência do show ou do culto e toque no modo palco: tela sempre acesa, letra grande e contagem antes de entrar.</p>
+    <ul class="lista">${lista.map(r => `<li><a class="item" href="#/r/${encodeURIComponent(r.id)}"><span class="capa"><i>☰</i></span><span class="item-txt"><b>${esc(r.nome)}</b><small>${r.musicas.length} músicas</small></span></a></li>`).join('') || '<li class="vazio-li">Nenhum repertório ainda.</li>'}</ul>`;
+  tela.onclick = async e => {
+    if (!e.target.closest('[data-acao="novo"]')) return;
+    const nome = await perguntar('Nome do repertório', 'Show de sábado', 'Criar');
+    if (!nome) return;
+    const r = { id: uid('r-'), nome, musicas: [] };
+    await repertorios.salvar(r);
+    location.hash = '#/r/' + encodeURIComponent(r.id);
+  };
+}
+
+async function telaRepertorio(id) {
+  const r = await repertorios.pegar(id);
+  if (!r) { location.hash = '#/repertorios'; return; }
+  const todas = await musicas.todas();
+  const por = Object.fromEntries(todas.map(m => [m.id, m]));
+  r.musicas = r.musicas.filter(x => por[x]);
+  const desenhar = () => {
+    tela.innerHTML = `
+      <header class="topo topo-form"><a class="bt-ic" href="#/repertorios" aria-label="Voltar">‹</a><h1>${esc(r.nome)}</h1><button class="bt-ic" data-acao="menu" aria-label="Mais">⋯</button></header>
+      <div class="rep-acoes">
+        <a class="bt bt-pri ${r.musicas.length ? '' : 'off'}" href="#/palco/${encodeURIComponent(r.id)}">▲ Modo palco</a>
+        <button class="bt" data-acao="add">＋ Músicas</button>
+      </div>
+      <ol class="lista lista-rep">${r.musicas.map((mid, i) => {
+        const m = por[mid];
+        const t = m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom;
+        return `<li class="item" data-i="${i}"><span class="num">${i + 1}</span><a class="item-txt" href="#/m/${encodeURIComponent(m.id)}" data-tocar="${i}"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></a>
+          ${t ? `<em class="tom">${esc(t)}</em>` : ''}
+          <span class="ordem"><button class="bt-ic" data-mover="-1" aria-label="Subir">▲</button><button class="bt-ic" data-mover="1" aria-label="Descer">▼</button><button class="bt-ic" data-tirar aria-label="Tirar">✕</button></span></li>`;
+      }).join('') || '<li class="vazio-li">Toque em “＋ Músicas” para montar a sequência.</li>'}</ol>`;
+  };
+  desenhar();
+  tela.onclick = async e => {
+    const li = e.target.closest('[data-i]');
+    const mv = e.target.closest('[data-mover]');
+    if (mv && li) {
+      const i = +li.dataset.i, j = i + +mv.dataset.mover;
+      if (j < 0 || j >= r.musicas.length) return;
+      [r.musicas[i], r.musicas[j]] = [r.musicas[j], r.musicas[i]];
+      await repertorios.salvar(r); desenhar(); return;
+    }
+    if (e.target.closest('[data-tirar]') && li) { r.musicas.splice(+li.dataset.i, 1); await repertorios.salvar(r); desenhar(); return; }
+    const tc = e.target.closest('[data-tocar]');
+    if (tc) { P.rep = { id: r.id, musicas: r.musicas.slice(), i: +tc.dataset.tocar }; return; }
+    const b = e.target.closest('[data-acao]'); if (!b) return;
+    if (b.dataset.acao === 'add') {
+      const j = janela(`<h3>Adicionar músicas</h3><input class="campo" type="search" placeholder="Buscar" id="qa"><ul class="escolher" id="esc"></ul><div class="j-bts"><button class="bt bt-pri" data-fechar>Pronto</button></div>`, { classe: 'alta' });
+      const pintar = () => {
+        const t = semAcento($('#qa').value);
+        $('#esc').innerHTML = todas.filter(m => !t || semAcento(m.titulo + ' ' + m.artista).includes(t)).map(m => `<li><label><input type="checkbox" value="${esc(m.id)}" ${r.musicas.includes(m.id) ? 'checked' : ''}><span><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></span></label></li>`).join('') || '<li class="vazio-li">Nenhuma música cadastrada.</li>';
+      };
+      pintar();
+      $('#qa').oninput = pintar;
+      $('#esc').onchange = async ev => {
+        const id2 = ev.target.value;
+        if (ev.target.checked) { if (!r.musicas.includes(id2)) r.musicas.push(id2); }
+        else r.musicas = r.musicas.filter(x => x !== id2);
+        await repertorios.salvar(r);
+      };
+      const c = $('#camada'); const old = c.onclick;
+      c.onclick = ev => { old(ev); if (c.hidden) desenhar(); };
+    } else if (b.dataset.acao === 'menu') {
+      const j = janela(`<h3>${esc(r.nome)}</h3><div class="menu">
+        <button class="mi" data-x="renomear">✎ Renomear</button>
+        <button class="mi" data-x="exportar">⇪ Exportar repertório com as músicas</button>
+        <button class="mi mi-perigo" data-x="apagar">🗑 Apagar repertório</button></div>
+        <div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
+      j.el.onclick = async ev => {
+        const x = ev.target.closest('[data-x]'); if (!x) return;
+        j.fechar();
+        if (x.dataset.x === 'renomear') { const n = await perguntar('Nome do repertório', r.nome); if (n) { r.nome = n; await repertorios.salvar(r); desenhar(); } }
+        else if (x.dataset.x === 'exportar') exportarMusicas(r.musicas, r.nome, r);
+        else if (x.dataset.x === 'apagar' && await confirmar(`Apagar o repertório “${r.nome}”? As músicas continuam no app.`, 'Apagar')) { await repertorios.apagar(r.id); location.hash = '#/repertorios'; }
+      };
+    }
+  };
+}
+
+function escolherRepertorio(mid) {
+  repertorios.todos().then(lista => {
+    const j = janela(`<h3>Pôr num repertório</h3><div class="menu">${lista.map(r => `<button class="mi" data-r="${esc(r.id)}">☰ ${esc(r.nome)} <small>${r.musicas.includes(mid) ? '(já está)' : ''}</small></button>`).join('')}<button class="mi" data-r="">＋ Novo repertório</button></div><div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
+    j.el.onclick = async e => {
+      const b = e.target.closest('[data-r]'); if (!b) return;
+      j.fechar();
+      let r;
+      if (!b.dataset.r) { const nome = await perguntar('Nome do repertório', '', 'Criar'); if (!nome) return; r = { id: uid('r-'), nome, musicas: [] }; }
+      else r = await repertorios.pegar(b.dataset.r);
+      if (!r.musicas.includes(mid)) r.musicas.push(mid);
+      await repertorios.salvar(r); aviso(`Adicionada a “${r.nome}”.`);
+    };
+  });
+}
+
+async function passoRepertorio(d, tocarDepois) {
+  if (!P.rep) return;
+  const i = P.rep.i + d;
+  if (i < 0 || i >= P.rep.musicas.length) return;
+  P.rep.i = i;
+  const palco = location.hash.startsWith('#/palco/');
+  if (palco) { await carregarNoPalco(tocarDepois); return; }
+  location.hash = '#/m/' + encodeURIComponent(P.rep.musicas[i]);
+  if (tocarDepois) { const espera = setInterval(() => { if (P.musica && P.musica.id === P.rep.musicas[i] && !P.carregando) { clearInterval(espera); tocarPausar(); } }, 200); setTimeout(() => clearInterval(espera), 20000); }
+}
+
+/* ---------------- Modo palco ---------------- */
+async function telaPalco(id) {
+  const r = await repertorios.pegar(id);
+  if (!r || !r.musicas.length) { location.hash = '#/repertorios'; return; }
+  document.body.dataset.tela = 'palco';
+  if (!P.rep || P.rep.id !== r.id) P.rep = { id: r.id, musicas: r.musicas.slice(), i: 0 };
+  tela.innerHTML = `<div class="palco">
+    <header class="pl-topo">
+      <a class="bt-ic" href="#/r/${encodeURIComponent(r.id)}" aria-label="Sair do modo palco">✕</a>
+      <div class="pl-tit" id="pltit"></div>
+      <button class="bt-ic" data-acao="tela-cheia" aria-label="Tela cheia">⛶</button>
+    </header>
+    <section class="pl-corpo" id="corpo"></section>
+    <footer class="pl-pe">
+      <div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
+      <div class="pl-bts">
+        <button class="bt-red grande" data-acao="rep" data-d="-1" aria-label="Música anterior">⏮</button>
+        <button class="bt-play grande" data-acao="tocar" aria-label="Tocar"></button>
+        <button class="bt-red grande" data-acao="rep" data-d="1" aria-label="Próxima música">⏭</button>
+      </div>
+      <div class="pl-prox" id="plprox"></div>
+    </footer></div>`;
+  P.aba = P.aba === 'video' ? 'letra' : P.aba;
+  tela.onclick = async e => {
+    const b = e.target.closest('[data-acao]');
+    if (b && b.dataset.acao === 'tela-cheia') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => { }); return; }
+    if (b && b.dataset.acao === 'aba') { P.aba = P.aba === 'letra' ? 'cifra' : 'letra'; prefs.set('aba', P.aba); desenharCorpo(); pintarPalco(); return; }
+    return cliquePlayer(e);
+  };
+  tela.oninput = inputPlayer;
+  const tecla = e => teclasPlayer(e);
+  document.addEventListener('keydown', tecla);
+  manterTelaAcesa(true);
+  saindo = () => { document.removeEventListener('keydown', tecla); manterTelaAcesa(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); };
+  await carregarNoPalco(false);
+}
+
+function pintarPalco() {
+  const m = P.musica, r = P.rep; if (!m || !r) return;
+  const tom = tomAtual();
+  $('#pltit').innerHTML = `<small>${r.i + 1} / ${r.musicas.length}</small><b>${esc(m.titulo)}</b>
+    <span class="pl-info">${tom ? `<em class="tom">${esc(tom)}</em>` : ''}${P.aj.tempo !== 1 ? `<em>${Math.round(P.aj.tempo * 100)}%</em>` : ''}<button class="chip" data-acao="aba">${P.aba === 'letra' ? 'Ver cifra' : 'Ver letra'}</button></span>`;
+  musicas.pegar(r.musicas[r.i + 1] || '').then(n => { $('#plprox').innerHTML = n ? `Próxima: <b>${esc(n.titulo)}</b>` : 'Última música'; }).catch(() => { $('#plprox').textContent = 'Última música'; });
+}
+
+async function carregarNoPalco(tocarDepois) {
+  const r = P.rep;
+  const m = await musicas.pegar(r.musicas[r.i]);
+  $('#corpo').innerHTML = '<div class="vazio" id="carregando">Abrindo…</div>';
+  try { await abrirNoMotor(m); }
+  catch (e) { $('#corpo').innerHTML = `<div class="vazio"><p>${esc(e.message)}</p></div>`; return; }
+  pintarPalco();
+  desenharCorpo();
+  atualizarTransporte();
+  if (tocarDepois) tocarPausar();
+}
+
+/* ---------------- Exportar / importar ---------------- */
+async function exportarMusicas(ids, nome, rep) {
+  const z = window.fflate; if (!z) { aviso('Compactador indisponível.'); return; }
+  aviso('Preparando o arquivo…', 8000);
+  const arquivos = {};
+  const lista = [];
+  for (const id of ids) {
+    const m = await musicas.pegar(id); if (!m) continue;
+    lista.push(m);
+    for (const p of m.pistas) {
+      const b = await audios.pegar(p.audio);
+      if (b) arquivos['audio/' + p.audio] = [new Uint8Array(await b.arrayBuffer()), { level: 0 }];
+    }
+  }
+  arquivos['palco.json'] = z.strToU8(JSON.stringify({ app: 'palco', versao: 1, musicas: lista, repertorio: rep || null }));
+  const dados = z.zipSync(arquivos);
+  const blob = new Blob([dados], { type: 'application/zip' });
+  const arq = (nome || 'palco').replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.palco.zip';
+  const file = new File([blob], arq, { type: 'application/zip' });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: nome }); return; } catch { }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = arq; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  aviso(`Arquivo “${arq}” pronto (${(blob.size / 1048576).toFixed(1)} MB).`);
+}
+
+async function importar(file) {
+  const z = window.fflate;
+  const dados = z.unzipSync(new Uint8Array(await file.arrayBuffer()));
+  const man = dados['palco.json'] && JSON.parse(z.strFromU8(dados['palco.json']));
+  if (!man || man.app !== 'palco') throw new Error('Este arquivo não é um pacote do Palco.');
+  let n = 0;
+  for (const m of man.musicas) {
+    for (const p of m.pistas) {
+      const bytes = dados['audio/' + p.audio];
+      if (bytes) await audios.salvar(new Blob([bytes]), p.audio);
+    }
+    await musicas.salvar(m); n++;
+  }
+  if (man.repertorio) await repertorios.salvar(man.repertorio);
+  return n;
+}
+
+/* ---------------- Ajustes ---------------- */
+async function telaAjustes() {
+  const { modeloNoAparelho } = await import('./separar.js');
+  const [est, temModelo] = await Promise.all([espaco(), modeloNoAparelho()]);
+  const mb = x => (x / 1048576).toFixed(0) + ' MB';
+  tela.innerHTML = `
+    <header class="topo"><h1>Ajustes</h1></header>
+    <div class="cfg">
+      <section><h2>No palco</h2>
+        <label class="sw"><span>Contagem antes de entrar<small>Cliques no andamento da música (BPM) antes de começar.</small></span><input type="checkbox" data-pref="contagem" ${prefs.get('contagem', true) ? 'checked' : ''}></label>
+        <label class="sw"><span>Batidas da contagem</span><select class="campo curto" data-pref="batidas">${[2, 3, 4, 8].map(n => `<option ${prefs.get('batidas', 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="sw"><span>Seguir o repertório sozinho<small>Ao terminar, começa a próxima música.</small></span><input type="checkbox" data-pref="seguir" ${prefs.get('seguir', false) ? 'checked' : ''}></label>
+        <label class="sw"><span>Rolar a cifra com a música</span><input type="checkbox" data-pref="rolarCifra" ${prefs.get('rolarCifra', true) ? 'checked' : ''}></label>
+      </section>
+      <section><h2>Separação por IA</h2>
+        <p class="ajuda">Modelo aberto HT-Demucs (Meta, licença MIT), exportado para ONNX. Roda no aparelho com o ONNX Runtime Web; usa a placa de vídeo (WebGPU) quando o navegador permite.</p>
+        <p>${temModelo ? '✓ Modelo guardado no aparelho (166 MB).' : 'O modelo ainda não foi baixado.'}</p>
+        ${temModelo ? '<button class="bt" data-acao="tirar-modelo">Apagar o modelo do aparelho</button>' : '<button class="bt" data-acao="baixar-modelo">Baixar o modelo agora (166 MB)</button>'}
+        <div id="mstatus"></div>
+      </section>
+      <section><h2>Banco de músicas</h2>
+        ${est ? `<p>Usando ${mb(est.usage || 0)} de ${mb(est.quota || 0)} disponíveis no navegador.</p>` : ''}
+        <div class="bts-col">
+          <button class="bt" data-acao="exportar-tudo">⇪ Fazer backup de tudo</button>
+          <label class="bt">⇩ Importar músicas (.palco.zip)<input type="file" accept=".zip,application/zip" hidden data-importar></label>
+          <button class="bt" data-acao="demo">♫ Criar música de demonstração</button>
+        </div>
+      </section>
+      <section><h2>Sobre</h2>
+        <p class="ajuda">Palco toca as pistas guardadas no seu aparelho; nada é enviado para servidores. Letras da LRCLIB (lrclib.net), base aberta. O link do YouTube serve só para a ficha da música e o vídeo de referência, tocado pelo player oficial do YouTube. Use apenas áudios que você tem o direito de usar.</p>
+        <p class="ajuda">Atalhos: espaço toca/pausa, ← → 5 segundos, + − muda o tom, PageUp/PageDown troca de música no repertório (pedal de virar página).</p>
+      </section>
+    </div>`;
+  tela.onchange = async e => {
+    const t = e.target;
+    if (t.dataset.pref) prefs.set(t.dataset.pref, t.type === 'checkbox' ? t.checked : +t.value);
+    if (t.matches('[data-importar]') && t.files[0]) {
+      try { const n = await importar(t.files[0]); aviso(`${n} música(s) importada(s).`); location.hash = '#/'; }
+      catch (err) { aviso('Não foi possível importar: ' + err.message, 5000); }
+    }
+  };
+  tela.onclick = async e => {
+    const b = e.target.closest('[data-acao]'); if (!b) return;
+    if (b.dataset.acao === 'exportar-tudo') { const l = await musicas.todas(); if (!l.length) { aviso('Nenhuma música para exportar.'); return; } exportarMusicas(l.map(m => m.id), 'Palco backup'); }
+    else if (b.dataset.acao === 'baixar-modelo') {
+      b.disabled = true;
+      const { baixarModelo } = await import('./separar.js');
+      const st = $('#mstatus');
+      st.innerHTML = '<div class="progresso"><i style="width:0%"></i></div>';
+      try {
+        await baixarModelo((a, t) => { st.querySelector('i').style.width = (a / t * 100).toFixed(1) + '%'; });
+        aviso('Modelo guardado.'); telaAjustes();
+      } catch (err) { st.innerHTML = `<p class="ajuda">${esc(err.message)}</p>`; b.disabled = false; }
+    } else if (b.dataset.acao === 'tirar-modelo') { await caches.delete('palco-modelo-v1'); aviso('Modelo apagado.'); telaAjustes(); }
+  };
+}
+
+/* ---------------- início ---------------- */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-acao="demo"]');
+  if (b) { e.stopPropagation(); criarDemonstracao(); return; }
+  const t = e.target.closest('#mini [data-acao="tocar"]');
+  if (t) tocarPausar();
+}, true);
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+rotear();
