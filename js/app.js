@@ -316,7 +316,7 @@ async function telaMusicas() {
       <li class="item-linha"><a href="#/m/${encodeURIComponent(m.id)}" class="item">
         <span class="capa">${m.capa ? `<img src="${esc(m.capa)}" alt="" loading="lazy">` : `<i>${esc((m.titulo || '?')[0])}</i>`}</span>
         <span class="item-txt"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.estilo ? ' · ' + esc(m.estilo) : ''}</small></span>
-        <span class="item-meta">${m.tom ? `<em class="tom">${esc(m.tom)}</em>` : ''}<small>${(m.pistas || []).length ? m.pistas.length + ' pistas' : 'sem áudio'}</small></span>
+        <span class="item-meta">${m.tom ? `<em class="tom">${esc(m.tom)}</em>` : ''}<small>${!(m.pistas || []).length ? 'sem áudio' : m.fila ? 'fila da IA' : m.pistas.length === 1 ? 'inteira' : m.pistas.length + ' pistas'}</small></span>
       </a>${bruto ? btIncluir('m:' + m.id, noAlvo(m.id)) : ''}</li>`).join('') || (lista.length && !bruto ? '<li class="vazio-li">Nada encontrado.</li>' : '');
     pintarWeb();
   };
@@ -381,7 +381,11 @@ async function telaMusicas() {
         } else m = lista.find(x => x.id === k);
         alvo = await repertorioAlvo(true);
         if (alvo.musicas.includes(m.id)) { alvo.musicas = alvo.musicas.filter(x => x !== m.id); aviso(`Tirada de “${alvo.nome}”.`); }
-        else { alvo.musicas.push(m.id); aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).${m.pistas.length ? '' : ' Ponha o áudio na Biblioteca.'}`, 3500); }
+        else {
+          alvo.musicas.push(m.id);
+          if (m.pistas.length) aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).`, 3000);
+          else pedirAudio(m, `“${m.titulo}” entrou em “${alvo.nome}” (${alvo.musicas.length}ª)`);
+        }
         await repertorios.salvar(alvo);
       } catch (err) { aviso('Não deu para incluir: ' + err.message, 4000); }
       desenhar();
@@ -529,8 +533,9 @@ function desenharDock() {
   if (!(m.pistas || []).length) {
     d.innerHTML = `<div class="sem-audio">
         <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}${m.youtube ? ' e o vídeo de referência está na aba Vídeo' : ''}. Para a banda tocar, ponha as pistas (VS) ou um MP3 para a IA separar.</p>
-        <div class="linha-bts"><a class="bt bt-pri" href="#/editar/${encodeURIComponent(m.id)}">＋ Adicionar o áudio</a><a class="bt" href="#/biblioteca">Vários de uma vez</a></div>
+        <div class="linha-bts"><label class="bt bt-pri bt-arq">＋ Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-audio-dock></label><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Mais opções</a></div>
       </div>${navRep}`;
+    $('[data-audio-dock]', d).onchange = e => levarParaBiblioteca(m, e.target.files);
     return;
   }
   const notaFila = m.fila ? `<p class="fila-nota">${m.fila.estado === 'erro' ? 'A IA não conseguiu separar esta música; ela toca inteira.' : FILA.atual === m.id ? 'A IA está separando as pistas. Por enquanto toca a música inteira.' : 'Na fila da IA para separar as pistas. Por enquanto toca a música inteira.'} <a href="#/biblioteca">Biblioteca</a></p>` : '';
@@ -918,6 +923,25 @@ async function separarComTela(arquivo) {
   }
 }
 
+/* ---------------- pedir o áudio assim que a música chega pelo link ---------------- */
+// arquivos escolhidos fora da Biblioteca: ela confere e depois volta para onde a pessoa estava
+let paraBiblioteca = null;
+function levarParaBiblioteca(m, files) {
+  if (!files || !files.length) return;
+  paraBiblioteca = { itens: [...files].map(file => ({ file, caminho: file.name })), paraId: m.id, voltar: location.hash || '#/' };
+  if (location.hash === '#/biblioteca') rotear(); else location.hash = '#/biblioteca';
+}
+function pedirAudio(m, titulo) {
+  const j = janela(`<h3>✓ ${esc(titulo)}</h3>
+    <p class="j-txt">Agora o áudio, para guardar no aparelho: um MP3 (a IA separa voz, bateria, baixo e harmonia), as pistas do VS ou o ZIP.</p>
+    <div class="j-bts j-bts-col">
+      <label class="bt bt-pri bt-arq">Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-pedir></label>
+      <button class="bt" data-fechar>Depois</button>
+    </div>
+    <p class="ajuda">${m.letra || m.lrc ? (m.youtube ? 'A letra e o vídeo já estão' : 'A letra já está') : (m.youtube ? 'O vídeo já está' : 'A música já está')} no app. Se deixar para depois, ela fica marcada na Biblioteca.</p>`);
+  j.el.querySelector('[data-pedir]').onchange = e => { const f = e.target.files; j.fechar(); levarParaBiblioteca(m, f); };
+}
+
 /* ---------------- Biblioteca de áudios ---------------- */
 // fila da IA: a música já toca inteira enquanto espera; quando a IA termina, viram 4 pistas
 const FILA = { rodando: false, parar: false, atual: null, titulo: '', info: '', pct: 0, tarefa: null, aoMudar: null };
@@ -1054,6 +1078,8 @@ function descreverAudio(m) {
 
 async function telaBiblioteca() {
   let grupos = null;    // arquivos escolhidos, esperando a conferência
+  let voltarPara = null; // tela de onde a pessoa veio, para voltar depois de guardar
+  const voltarOuDesenhar = () => { if (voltarPara) { const v = voltarPara; voltarPara = null; location.hash = v; return true; } return false; };
   const linha = (m, extra = '') => `<li class="item-linha"><a href="#/m/${encodeURIComponent(m.id)}" class="item">
       <span class="capa">${m.capa ? `<img src="${esc(m.capa)}" alt="" loading="lazy">` : `<i>${esc((m.titulo || '?')[0])}</i>`}</span>
       <span class="item-txt"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.artista ? ' · ' : ''}${descreverAudio(m)}</small></span></a>${extra}</li>`;
@@ -1120,8 +1146,8 @@ async function telaBiblioteca() {
     if (!itens.length) return;
     aviso('Lendo os arquivos…', 8000);
     let arqs;
-    try { arqs = await lerEntradas(itens); } catch (e) { aviso('Não deu para abrir: ' + e.message, 4500); return; }
-    if (!arqs.length) { aviso('Nenhum arquivo de áudio encontrado.'); desenhar(); return; }
+    try { arqs = await lerEntradas(itens); } catch (e) { aviso('Não deu para abrir: ' + e.message, 4500); if (!voltarOuDesenhar()) desenhar(); return; }
+    if (!arqs.length) { aviso('Nenhum arquivo de áudio encontrado.'); if (!voltarOuDesenhar()) desenhar(); return; }
     const todas = await musicas.todas();
     let gs;
     if (paraId) {
@@ -1166,7 +1192,7 @@ async function telaBiblioteca() {
     finally { j.fechar(); }
     pedirPersistencia();
     grupos = null;
-    await desenhar();
+    if (!voltarOuDesenhar()) await desenhar();
     aviso(`${usar.length} ${usar.length === 1 ? 'música pronta' : 'músicas prontas'} para tocar${nIA ? `; ${nIA} na fila da IA` : ''}.`, 3500);
     if (nIA && !FILA.rodando && await podeRodarIA()) rodarFila();
   };
@@ -1182,7 +1208,7 @@ async function telaBiblioteca() {
   tela.onclick = async e => {
     const b = e.target.closest('[data-acao]'); if (!b) return;
     const a = b.dataset.acao;
-    if (a === 'cancelar-rev') { grupos = null; desenhar(); }
+    if (a === 'cancelar-rev') { grupos = null; if (!voltarOuDesenhar()) desenhar(); }
     else if (a === 'guardar') guardar();
     else if (a === 'rodar-fila') { if (await podeRodarIA()) rodarFila(); }
     else if (a === 'parar-fila') pararFila();
@@ -1198,6 +1224,9 @@ async function telaBiblioteca() {
   tela.ondrop = async e => { if (grupos) return; e.preventDefault(); tela.classList.remove('soltando'); receber(await lerSoltura(e.dataTransfer)); };
   FILA.aoMudar = () => { if (!grupos) desenharListas(); };
   saindo = () => { FILA.aoMudar = null; tela.ondragover = tela.ondragleave = tela.ondrop = null; tela.classList.remove('soltando'); };
+  // veio de outra tela com os arquivos de uma música (pedido logo depois do link, ou o botão do player)
+  const veio = paraBiblioteca; paraBiblioteca = null;
+  if (veio) { voltarPara = veio.voltar; tela.innerHTML = '<p class="ajuda web-st">Lendo os arquivos…</p>'; return receber(veio.itens, veio.paraId); }
   await desenhar();
 }
 

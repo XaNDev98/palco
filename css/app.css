@@ -436,3 +436,6 @@ label.bt { flex-direction: row; color: var(--txt); font-size: 15px; }
 .segmento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 14px; background: var(--bg-3); border: 1px solid var(--linha); }
 .segmento button { min-height: 42px; border: 0; border-radius: 10px; background: transparent; color: var(--txt-2); font-weight: 700; font-size: 14px; }
 .segmento button[aria-checked="true"] { background: var(--acento); color: var(--sobre-acento); }
+.j-bts.j-bts-col { flex-direction: column; align-items: stretch; }
+.j-bts-col .bt { width: 100%; min-height: 48px; }
+.bt.bt-arq { display: inline-flex; align-items: center; justify-content: center; }
