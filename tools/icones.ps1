@@ -1,4 +1,4 @@
-# Gera os ícones PNG do Palco (mesmo desenho do favicon.svg): powershell -File banda/tools/icones.ps1
+# Gera os ícones PNG do Palco (mesmo desenho do favicon.svg): powershell -File tools/icones.ps1
 Add-Type -AssemblyName System.Drawing
 $dir = Join-Path $PSScriptRoot '..\icons'
 

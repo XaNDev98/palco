@@ -2,7 +2,7 @@
 
 App (PWA) de **VS multipista** para cantores, duplas e ministérios de louvor: a banda toca as pistas separadas, você tira a voz guia ou qualquer instrumento, muda o tom de ½ em ½, ajusta a velocidade e canta com a letra e a cifra acompanhando. Funciona no navegador do celular, tablet ou computador, pode ser instalado na tela inicial e toca **sem internet** (tudo fica guardado no aparelho).
 
-Fica na pasta `banda/` deste repositório, separado do Cantai ao Senhor.
+**Abrir no celular:** https://xandev98.github.io/palco/ (no Chrome: menu ⋮ › Instalar app; no iPhone: Safari › Compartilhar › Adicionar à Tela de Início).
 
 ## Recursos
 
@@ -25,10 +25,10 @@ Fica na pasta `banda/` deste repositório, separado do Cantai ao Senhor.
 Sem instalar nada (Windows):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File banda/tools/servidor.ps1 8150
+powershell -ExecutionPolicy Bypass -File tools/servidor.ps1 8150
 ```
 
-Abra http://localhost:8150/banda/. Com Node: `node tools/serve.mjs 8150` na raiz.
+Abra http://localhost:8150/.
 
 ## Arquivos
 

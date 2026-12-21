@@ -1,13 +1,13 @@
-# Servidor local de teste, sem instalar nada: powershell -File banda/tools/servidor.ps1 [porta]
-# Abre a pasta do projeto inteiro; o Palco fica em http://localhost:8150/banda/
+# Servidor local de teste, sem instalar nada: powershell -File tools/servidor.ps1 [porta]
+# Abre o Palco em http://localhost:8150/
 param([int]$Porta = 8150)
-$raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$raiz = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $tipos = @{ '.html' = 'text/html; charset=utf-8'; '.css' = 'text/css'; '.js' = 'text/javascript'; '.mjs' = 'text/javascript'; '.json' = 'application/json';
   '.webmanifest' = 'application/manifest+json'; '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.jpg' = 'image/jpeg'; '.wasm' = 'application/wasm'; '.ps1' = 'text/plain' }
 $l = New-Object System.Net.HttpListener
 $l.Prefixes.Add("http://localhost:$Porta/")
 $l.Start()
-Write-Host "Palco em http://localhost:$Porta/banda/"
+Write-Host "Palco em http://localhost:$Porta/"
 while ($l.IsListening) {
   $ctx = $l.GetContext()
   try {
