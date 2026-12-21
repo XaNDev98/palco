@@ -209,7 +209,7 @@ export async function buscarLetras(titulo, artista) {
 /* ---------------- nomes das pistas ---------------- */
 const TIPOS = [
   ['voz', /voz|vocal|vox|lead|guia(?!r)|cantor/i, 'Voz guia'],
-  ['coro', /coro|backing|bvs?\b|choir|back/i, 'Coro'],
+  ['coro', /coro|backing|\bbvs?\b|choir|\bback\b/i, 'Coro'],
   ['bateria', /bateria|drum|bat\b|kick|snare|perc/i, 'Bateria'],
   ['baixo', /baixo|bass/i, 'Baixo'],
   ['violao', /viol[aã]o|acoustic|ac\.? ?gtr|nylon/i, 'Violão'],
@@ -226,6 +226,111 @@ export function tipoDaPista(nomeArquivo) {
   for (const [tipo, re, nome] of TIPOS) if (re.test(n)) return { tipo, nome };
   return { tipo: 'outro', nome: n.replace(/[_-]+/g, ' ').trim().slice(0, 24) || 'Pista' };
 }
+const ORDEM_PISTAS = ['voz', 'coro', 'bateria', 'baixo', 'violao', 'guitarra', 'teclado', 'sanfona', 'metais', 'cordas', 'outro', 'guia', 'click'];
+export const ordemPista = tipo => { const i = ORDEM_PISTAS.indexOf(tipo); return i < 0 ? 10 : i; };
+
+/* ---------------- biblioteca: reconhecer cada arquivo pelo nome ---------------- */
+export const EXT_AUDIO = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm|weba|mp4|aif|aiff)$/i;
+const PARADAS = new Set(('de da do das dos e o a os as um uma no na em pra para com que the of and feat ft part ' +
+  'vs multitrack multitracks multipista multipistas stems stem playback pb instrumental karaoke ao vivo live oficial official ' +
+  'audio video clipe clip lyric lyrics letra hd hq mp3 wav m4a flac tom key bpm versao version original').split(' '));
+const semExt = n => String(n || '').replace(/\.[a-z0-9]{2,4}$/i, '');
+const semNumero = n => n.replace(/^\s*\d{1,3}\s*[-._)]+\s*|^\s*\d{1,3}\s+(?=\D)/, '');
+/** palavras que contam para comparar nomes (sem acento, sem palavras vazias) */
+export function palavras(s) {
+  return semAcento(semNumero(semExt(s))).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(t => t && !PARADAS.has(t));
+}
+/** nome do arquivo arrumado para virar título */
+export function limparNome(n) {
+  return semNumero(semExt(n))
+    .replace(/[([](?:vs|multi ?tracks?|multipistas?|stems?|playback|pb|instrumental|karaok[eê]|ao vivo|live|oficial|official|[aá]udio|lyrics?|letra|hd|tom [^)\]]*)[)\]]/gi, '')
+    .replace(/[_]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
+}
+const ehPista = seg => seg && seg.trim().split(/\s+/).length <= 3 && tipoDaPista(seg).tipo !== 'outro';
+const segmentos = n => semExt(n).split(/\s*(?:\s[-–—]\s|[_|()[\]]|\s-|-\s)\s*/).map(s => s.trim()).filter(Boolean);
+
+/**
+ * Junta os arquivos em músicas: pasta com várias pistas (bateria, baixo…) é um VS;
+ * “Música - Bateria.wav” + “Música - Baixo.wav” também; o resto é um áudio por música.
+ * arquivos: [{nome, caminho, blob}] → [{nome, arquivos:[{nome, blob, tipo, nomePista}], modo}]
+ */
+export function agruparArquivos(arquivos) {
+  const grupos = [];
+  const soltos = [];
+  const porPasta = new Map();
+  for (const a of arquivos) {
+    const p = (a.caminho || a.nome).split('/'); p.pop();
+    const dir = p.join('/');
+    if (!porPasta.has(dir)) porPasta.set(dir, []);
+    porPasta.get(dir).push(a);
+  }
+  for (const [dir, lista] of porPasta) {
+    const pistas = lista.filter(a => tipoDaPista(a.nome).tipo !== 'outro').length;
+    if (dir && lista.length > 1 && pistas >= lista.length / 2) grupos.push({ nome: dir.split('/').pop(), arquivos: lista });
+    else soltos.push(...lista);
+  }
+  const porNome = new Map();
+  for (const a of soltos) {
+    const seg = segmentos(a.nome);
+    let iT = -1;
+    for (let i = seg.length - 1; i > 0; i--) if (ehPista(seg[i])) { iT = i; break; }
+    if (iT > 0) {
+      const nome = seg.filter((_, i) => i !== iT).join(' - ');
+      const k = 'n:' + palavras(nome).join(' ');
+      if (!porNome.has(k)) porNome.set(k, { nome, arquivos: [] });
+      porNome.get(k).arquivos.push(Object.assign({}, a, { pista: seg[iT] }));
+    } else grupos.push({ nome: semExt(a.nome), arquivos: [a] });
+  }
+  for (const g of porNome.values()) {
+    if (g.arquivos.length > 1) grupos.push(g);
+    else grupos.push({ nome: semExt(g.arquivos[0].nome), arquivos: g.arquivos });
+  }
+  return grupos.map(g => {
+    const arqs = g.arquivos.map(a => { const tp = tipoDaPista(a.pista || a.nome); return { nome: a.nome, blob: a.blob, tipo: tp.tipo, nomePista: tp.nome }; });
+    // dois arquivos do mesmo instrumento: o nome do arquivo diferencia (Teclado 1, Piano…)
+    const conta = {}; for (const a of arqs) conta[a.tipo] = (conta[a.tipo] || 0) + 1;
+    for (const a of arqs) if (conta[a.tipo] > 1) a.nomePista = (limparNome(a.nome).replace(new RegExp('^' + limparNome(g.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[-–—]?\\s*', 'i'), '') || a.nomePista).slice(0, 24);
+    arqs.sort((a, b) => ordemPista(a.tipo) - ordemPista(b.tipo) || a.nome.localeCompare(b.nome));
+    const nome = limparNome(g.nome) || semExt(g.arquivos[0].nome);
+    const modo = arqs.length > 1 ? 'vs' : /playback|instrumental|karaok|\bpb\b/i.test(g.nome) ? 'unico' : 'ia';
+    return { nome, arquivos: arqs, modo };
+  });
+}
+
+/** quanto o nome de um arquivo combina com a música (0 = não combina) */
+export function semelhanca(nome, m) {
+  // “Oceanos (Onde Meus Pés Podem Falhar)” também vale só como “Oceanos”
+  const curto = String(m.titulo || '').replace(/\s*[([][^)\]]*[)\]]/g, '').trim();
+  if (curto && curto !== m.titulo) return Math.max(comparar(nome, m, m.titulo), comparar(nome, m, curto));
+  return comparar(nome, m, m.titulo);
+}
+function comparar(nome, m, titulo) {
+  const a = new Set(palavras(nome));
+  const t = palavras(titulo);
+  if (!t.length || !a.size) return 0;
+  const ar = palavras(m.artista || '');
+  const nt = t.filter(x => a.has(x)).length / t.length;
+  const na = ar.length ? ar.filter(x => a.has(x)).length / ar.length : 0;
+  const extra = [...a].filter(x => !t.includes(x) && !ar.includes(x)).length / a.size;
+  if (nt < 1 && !(nt >= 0.75 && t.length >= 4)) return 0;
+  if (!na && extra >= 0.5) return 0;
+  return nt * 0.7 + na * 0.3 - extra * 0.2 + (m.pistas && m.pistas.length ? 0 : 0.05);
+}
+
+/** liga cada grupo à música que mais combina; cada música recebe um grupo só */
+export function ligarGrupos(grupos, lista) {
+  const pares = [];
+  grupos.forEach((g, i) => lista.forEach(m => { const s = semelhanca(g.nome, m); if (s > 0) pares.push([s, i, m.id]); }));
+  pares.sort((a, b) => b[0] - a[0]);
+  const usadaG = new Set(), usadaM = new Set();
+  for (const g of grupos) g.alvo = 'nova';
+  for (const [, i, id] of pares) {
+    if (usadaG.has(i) || usadaM.has(id)) continue;
+    grupos[i].alvo = id; usadaG.add(i); usadaM.add(id);
+  }
+  return grupos;
+}
+
 export const ICONES = { voz: '🎤', coro: '👥', bateria: '🥁', baixo: '🎸', violao: '🪕', guitarra: '🎸', teclado: '🎹', sanfona: '🪗', metais: '🎺', cordas: '🎻', click: '⏱', guia: '📣', outro: '🎵', mix: '🎶', resto: '🎼' };
 
 export const ESTILOS = ['Gospel', 'Católica', 'Sertanejo', 'Pagode', 'Samba', 'MPB / Pop Rock', 'Forró', 'Arrocha', 'Piseiro', 'Seresta', 'Axé', 'Internacional', 'São João', 'Brega', 'Romântico', 'Modão', 'Outros'];

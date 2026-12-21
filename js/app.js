@@ -4,6 +4,7 @@ import { motor } from './motor.js';
 import {
   lerCifra, cifraHtml, acordesDaCifra, transporTom, lerLRC, escreverLRC, temSync,
   idYouTube, fichaYouTube, buscarLetras, tipoDaPista, ICONES, ESTILOS, formatarTempo, semAcento, esc,
+  EXT_AUDIO, palavras, agruparArquivos, ligarGrupos, ordemPista,
 } from './musica.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -67,7 +68,11 @@ function salvarAjustes() {
 }
 
 async function abrirNoMotor(m) {
-  if (P.musica && P.musica.id === m.id) { P.musica = m; P.linhas = lerLRC(m.lrc); P.linhaAtual = -1; return; }
+  const chaveAudio = x => (x.pistas || []).map(p => p.audio).join();
+  if (P.musica && P.musica.id === m.id) {
+    if (chaveAudio(P.musica) === chaveAudio(m)) { P.musica = m; P.linhas = lerLRC(m.lrc); P.linhaAtual = -1; return; }
+    if (motor.estado.tocando || motor.estado.contagem) return; // o áudio mudou (IA terminou): termina de tocar o que já estava
+  }
   motor.pausar();
   P.carregando = true;
   P.musica = m;
@@ -215,6 +220,7 @@ const rotas = [
   [/^#\/r\/(.+)$/, telaRepertorio],
   [/^#\/palco\/(.+)$/, telaPalco],
   [/^#\/ajustes$/, telaAjustes],
+  [/^#\/biblioteca$/, telaBiblioteca],
 ];
 let saindo = null;
 async function rotear() {
@@ -230,7 +236,7 @@ async function rotear() {
       break;
     }
   }
-  const aba = h.startsWith('#/repertorios') || h.startsWith('#/r/') ? 'repertorios' : h.startsWith('#/nova') ? 'nova' : h.startsWith('#/ajustes') ? 'ajustes' : 'musicas';
+  const aba = h.startsWith('#/repertorios') || h.startsWith('#/r/') ? 'repertorios' : h.startsWith('#/nova') ? 'nova' : h.startsWith('#/ajustes') ? 'ajustes' : h.startsWith('#/biblioteca') ? 'biblioteca' : 'musicas';
   for (const a of $$('#abas a')) a.classList.toggle('on', a.dataset.aba === aba);
   miniPlayer();
 }
@@ -364,7 +370,7 @@ async function telaMusicas() {
         } else m = lista.find(x => x.id === k);
         alvo = await repertorioAlvo(true);
         if (alvo.musicas.includes(m.id)) { alvo.musicas = alvo.musicas.filter(x => x !== m.id); aviso(`Tirada de “${alvo.nome}”.`); }
-        else { alvo.musicas.push(m.id); aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).`); }
+        else { alvo.musicas.push(m.id); aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).${m.pistas.length ? '' : ' Ponha o áudio na Biblioteca.'}`, 3500); }
         await repertorios.salvar(alvo);
       } catch (err) { aviso('Não deu para incluir: ' + err.message, 4000); }
       desenhar();
@@ -512,11 +518,12 @@ function desenharDock() {
   if (!(m.pistas || []).length) {
     d.innerHTML = `<div class="sem-audio">
         <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}${m.youtube ? ' e o vídeo de referência está na aba Vídeo' : ''}. Para a banda tocar, ponha as pistas (VS) ou um MP3 para a IA separar.</p>
-        <a class="bt bt-pri" href="#/editar/${encodeURIComponent(m.id)}">＋ Adicionar o áudio</a>
+        <div class="linha-bts"><a class="bt bt-pri" href="#/editar/${encodeURIComponent(m.id)}">＋ Adicionar o áudio</a><a class="bt" href="#/biblioteca">Vários de uma vez</a></div>
       </div>${navRep}`;
     return;
   }
-  d.innerHTML = `
+  const notaFila = m.fila ? `<p class="fila-nota">${m.fila.estado === 'erro' ? 'A IA não conseguiu separar esta música; ela toca inteira.' : FILA.atual === m.id ? 'A IA está separando as pistas. Por enquanto toca a música inteira.' : 'Na fila da IA para separar as pistas. Por enquanto toca a música inteira.'} <a href="#/biblioteca">Biblioteca</a></p>` : '';
+  d.innerHTML = `${notaFila}
     <div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
     <div class="controles">
       <div class="ctl-tom">
@@ -900,6 +907,289 @@ async function separarComTela(arquivo) {
   }
 }
 
+/* ---------------- Biblioteca de áudios ---------------- */
+// fila da IA: a música já toca inteira enquanto espera; quando a IA termina, viram 4 pistas
+const FILA = { rodando: false, parar: false, atual: null, titulo: '', info: '', pct: 0, tarefa: null, aoMudar: null };
+const naFila = m => m.fila && m.fila.estado !== 'erro';
+const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+const ACEITA = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.zip';
+
+function htmlFilaAtual() {
+  if (!FILA.rodando) return '';
+  return `<div class="fila-atual"><div><b>A IA está separando “${esc(FILA.titulo)}”</b><small>${esc(FILA.info)}</small></div>
+    <div class="progresso"><i style="width:${(FILA.pct * 100).toFixed(1)}%"></i></div>
+    <button class="bt bt-peq" data-acao="parar-fila">Parar</button></div>`;
+}
+function avisarFila(listas) {
+  const el = $('#filaao'); if (el) el.innerHTML = htmlFilaAtual();
+  const ab = $('#abas a[data-aba="biblioteca"]'); if (ab) ab.classList.toggle('trabalhando', FILA.rodando);
+  if (listas && FILA.aoMudar) FILA.aoMudar();
+}
+window.addEventListener('beforeunload', e => { if (FILA.rodando) { e.preventDefault(); e.returnValue = ''; } });
+
+/** o áudio de uma música mudou: o player relê na próxima vez que abrir */
+function trocouAudio(m) {
+  if (!P.musica || P.musica.id !== m.id) return;
+  if (motor.estado.tocando || motor.estado.contagem) return; // continua tocando o que já estava; relê ao abrir de novo
+  P.musica = null;
+  if (location.hash === '#/m/' + encodeURIComponent(m.id)) rotear();
+}
+
+async function podeRodarIA() {
+  const { modeloNoAparelho } = await import('./separar.js');
+  if (await modeloNoAparelho()) return true;
+  return confirmar('A IA que separa voz, bateria, baixo e harmonia precisa ser baixada uma vez (166 MB). Melhor no Wi-Fi. Baixar agora e começar?', 'Baixar e separar');
+}
+
+async function rodarFila() {
+  if (FILA.rodando) return;
+  FILA.rodando = true; FILA.parar = false; avisarFila(true);
+  try {
+    const { separarArquivo } = await import('./separar.js');
+    while (!FILA.parar) {
+      const prox = (await musicas.todas()).filter(naFila).sort((a, b) => a.fila.desde - b.fila.desde)[0];
+      if (!prox) break;
+      Object.assign(FILA, { atual: prox.id, titulo: prox.titulo, info: 'Preparando…', pct: 0 });
+      avisarFila(true);
+      try {
+        const blob = await audios.pegar(prox.fila.audio);
+        if (!blob) throw new Error('O áudio desta música não está mais no aparelho.');
+        FILA.tarefa = separarArquivo(blob, {
+          status: t => { FILA.info = t; avisarFila(); },
+          download: (a, t) => { FILA.pct = a / t; FILA.info = `Baixando a IA: ${mb(a)} de ${mb(t)}`; avisarFila(); },
+          progresso: (a, t, resta) => { FILA.pct = a / t; FILA.info = `Trecho ${a} de ${t} · faltam ~${formatarTempo(resta)}`; avisarFila(); },
+        });
+        const pistas = await FILA.tarefa.promessa;
+        const m = await musicas.pegar(prox.id);
+        // a música foi apagada ou ganhou outro áudio enquanto a IA trabalhava
+        if (!m || !m.fila || m.fila.audio !== prox.fila.audio) { for (const p of pistas) await audios.apagar(p.audio); continue; }
+        const antigo = m.fila.audio;
+        m.pistas = pistas; delete m.fila;
+        m.ajustes = Object.assign({}, m.ajustes, { vol: {}, mudo: {}, solo: {} });
+        await musicas.salvar(m);
+        await audios.apagar(antigo);
+        trocouAudio(m);
+        aviso(`“${m.titulo}” separada: voz, bateria, baixo e harmonia.`, 3500);
+      } catch (e) {
+        if (FILA.parar) break;
+        const m = await musicas.pegar(prox.id);
+        if (m && m.fila) { m.fila.estado = 'erro'; m.fila.erro = e.message; await musicas.salvar(m); }
+      } finally { FILA.tarefa = null; }
+    }
+  } finally {
+    Object.assign(FILA, { rodando: false, atual: null, tarefa: null });
+    avisarFila(true);
+  }
+}
+function pararFila() { FILA.parar = true; if (FILA.tarefa) FILA.tarefa.cancelar(); }
+
+/** abre arquivos, pastas e ZIPs e devolve só os áudios [{nome, caminho, blob}] */
+async function lerEntradas(itens) {
+  const arqs = [];
+  for (const { file, caminho } of itens) {
+    if (/\.zip$/i.test(file.name)) {
+      if (/\.palco\.zip$/i.test(file.name)) { const n = await importar(file); aviso(`${n} música(s) importada(s) do pacote.`); continue; }
+      const dados = window.fflate.unzipSync(new Uint8Array(await file.arrayBuffer()), {
+        filter: f => EXT_AUDIO.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name),
+      });
+      const base = file.name.replace(/\.zip$/i, '');
+      for (const [p, u8] of Object.entries(dados)) arqs.push({ nome: p.split('/').pop(), caminho: base + '/' + p, blob: new Blob([u8]) });
+    } else if (EXT_AUDIO.test(file.name) || (file.type || '').startsWith('audio/')) {
+      arqs.push({ nome: file.name, caminho: caminho || file.webkitRelativePath || file.name, blob: file });
+    }
+  }
+  return arqs;
+}
+/** arrastar e soltar: arquivos e pastas inteiras */
+function lerSoltura(dt) {
+  const entradas = [...(dt.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entradas.length) return Promise.resolve([...dt.files].map(file => ({ file, caminho: file.name })));
+  const out = [];
+  const andar = async (ent, caminho) => {
+    if (ent.isFile) out.push({ file: await new Promise((ok, erro) => ent.file(ok, erro)), caminho: caminho + ent.name });
+    else if (ent.isDirectory) {
+      const leitor = ent.createReader();
+      for (;;) {
+        const lote = await new Promise((ok, erro) => leitor.readEntries(ok, erro));
+        if (!lote.length) break;
+        for (const x of lote) await andar(x, caminho + ent.name + '/');
+      }
+    }
+  };
+  return (async () => { for (const e of entradas) await andar(e, ''); return out; })();
+}
+
+/** cria a música a partir do nome do arquivo, com título, cantor e letra da LRCLIB quando achar */
+async function musicaDoNome(nome) {
+  try {
+    const pal = new Set(palavras(nome));
+    const l = await buscarLetras(nome.replace(/\s[-–—]\s/g, ' '));
+    const cabe = y => { const t = palavras(y.titulo); return t.length && t.every(w => pal.has(w)); };
+    const x = l.find(y => cabe(y) && palavras(y.artista).some(w => pal.has(w))) || l.find(y => cabe(y) && y.lrc);
+    if (x) return trazerDaInternet({ titulo: x.titulo, artista: x.artista, lrc: x.lrc, texto: x.texto });
+  } catch { }
+  const m = { id: uid('m-'), criado: Date.now(), titulo: nome, artista: '', estilo: '', tom: '', bpm: 0, youtube: '', capa: '', lrc: '', letra: '', cifra: '', pistas: [], ajustes: {} };
+  await musicas.salvar(m);
+  return m;
+}
+
+function descreverAudio(m) {
+  if (!m.pistas.length) return '<span class="sem">sem áudio</span>';
+  if (m.fila) return m.fila.estado === 'erro' ? '<span class="sem">a IA não separou</span> · toca inteira' : FILA.atual === m.id ? 'separando agora…' : 'na fila da IA · já toca inteira';
+  if (m.pistas.length === 1 && m.pistas[0].tipo === 'mix') return 'música inteira';
+  if (m.pistas.every(p => /^p(voz|bateria|baixo|outros)$/.test(p.id))) return 'separada pela IA';
+  return `VS · ${m.pistas.length} pistas`;
+}
+
+async function telaBiblioteca() {
+  let grupos = null;    // arquivos escolhidos, esperando a conferência
+  const linha = (m, extra = '') => `<li class="item-linha"><a href="#/m/${encodeURIComponent(m.id)}" class="item">
+      <span class="capa">${m.capa ? `<img src="${esc(m.capa)}" alt="" loading="lazy">` : `<i>${esc((m.titulo || '?')[0])}</i>`}</span>
+      <span class="item-txt"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.artista ? ' · ' : ''}${descreverAudio(m)}</small></span></a>${extra}</li>`;
+
+  const desenharListas = async () => {
+    const box = $('#bib-listas'); if (!box) return;
+    const todas = (await musicas.todas()).sort((a, b) => a.titulo.localeCompare(b.titulo));
+    const sem = todas.filter(m => !m.pistas.length);
+    const fila = todas.filter(m => m.fila);
+    const com = todas.filter(m => m.pistas.length && !m.fila);
+    const esperando = fila.filter(naFila).length;
+    box.innerHTML = `
+      ${fila.length ? `<h2 class="sec-tit">Fila da IA <small>${fila.length}</small></h2>
+        <ul class="lista">${fila.map(m => linha(m, m.fila.estado === 'erro'
+          ? `<button class="bt bt-peq" data-acao="tentar" data-id="${esc(m.id)}" title="${esc(m.fila.erro || '')}">Tentar de novo</button><button class="bt-ic" data-acao="inteira" data-id="${esc(m.id)}" aria-label="Deixar inteira, sem separar">✕</button>`
+          : FILA.atual === m.id ? '' : `<button class="bt-ic" data-acao="inteira" data-id="${esc(m.id)}" aria-label="Tirar da fila e deixar inteira">✕</button>`)).join('')}</ul>
+        ${!FILA.rodando && esperando ? `<div class="linha-bts"><button class="bt bt-pri" data-acao="rodar-fila">Separar agora (${esperando})</button></div><p class="ajuda">Enquanto esperam, as músicas já tocam inteiras, com tom, velocidade e letra.</p>` : ''}` : ''}
+      <h2 class="sec-tit">Esperando áudio <small>${sem.length}</small></h2>
+      <ul class="lista">${sem.map(m => linha(m, `<label class="bt-incluir bt-arq" title="Escolher o áudio desta música"><input type="file" multiple accept="${ACEITA}" data-bib="para" data-id="${esc(m.id)}">＋</label>`)).join('')
+        || '<li class="vazio-li">Nenhuma música esperando áudio.</li>'}</ul>
+      ${com.length ? `<h2 class="sec-tit">Com áudio <small>${com.length}</small></h2><ul class="lista">${com.map(m => linha(m)).join('')}</ul>` : ''}`;
+  };
+
+  const desenharRevisao = async () => {
+    const todas = (await musicas.todas()).sort((a, b) => (a.pistas.length ? 1 : 0) - (b.pistas.length ? 1 : 0) || a.titulo.localeCompare(b.titulo));
+    const nArq = grupos.reduce((s, g) => s + g.arquivos.length, 0);
+    const usados = grupos.filter(g => g.alvo !== 'nao').length;
+    const opcoes = g => `<option value="nova"${g.alvo === 'nova' ? ' selected' : ''}>＋ Música nova: ${esc(g.nome)}</option>`
+      + todas.map(m => `<option value="${esc(m.id)}"${g.alvo === m.id ? ' selected' : ''}>${esc(m.titulo)}${m.artista ? ' · ' + esc(m.artista) : ''}${m.pistas.length ? ' (troca o áudio)' : ''}</option>`).join('')
+      + `<option value="nao"${g.alvo === 'nao' ? ' selected' : ''}>Não usar</option>`;
+    tela.innerHTML = `
+      <header class="topo topo-form"><button class="bt-ic" data-acao="cancelar-rev" aria-label="Voltar">‹</button><h1>Conferir os áudios</h1></header>
+      <p class="sub-topo">${nArq} ${nArq === 1 ? 'arquivo' : 'arquivos'} → ${grupos.length} ${grupos.length === 1 ? 'música' : 'músicas'}. Confira em qual música cada um entra.</p>
+      <ul class="revisao">${grupos.map((g, i) => `
+        <li class="rev${g.alvo === 'nao' ? ' off' : ''}" data-g="${i}">
+          <div class="rev-arq"><b>${esc(g.nome)}</b>${g.auto && g.alvo !== 'nova' && g.alvo !== 'nao' ? ' <em class="ok">✓ reconhecida</em>' : ''}
+            <small>${g.arquivos.length > 1 ? g.arquivos.map(a => `${ICONES[a.tipo] || '🎵'} ${esc(a.nomePista)}`).join(' · ') : `${esc(g.arquivos[0].nome)} · ${mb(g.arquivos[0].blob.size)}`}</small></div>
+          <label class="rev-campo"><span>Entra em</span><select class="campo" data-alvo>${opcoes(g)}</select></label>
+          ${g.arquivos.length > 1 ? `<p class="rev-modo">🎚 ${g.arquivos.length} pistas separadas (VS)</p>`
+            : `<div class="rev-modos" role="radiogroup"><label><input type="radio" name="modo${i}" value="ia"${g.modo === 'ia' ? ' checked' : ''}><span>Separar com IA</span></label><label><input type="radio" name="modo${i}" value="unico"${g.modo === 'unico' ? ' checked' : ''}><span>Tocar inteira (playback)</span></label></div>`}
+        </li>`).join('')}</ul>
+      <div class="form-fim"><button class="bt bt-pri bt-grande" data-acao="guardar" ${usados ? '' : 'disabled'}>Guardar ${usados} ${usados === 1 ? 'música' : 'músicas'}</button></div>`;
+  };
+
+  const desenhar = async () => {
+    if (grupos) return desenharRevisao();
+    const pasta = 'webkitdirectory' in document.createElement('input') && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    tela.innerHTML = `
+      <header class="topo"><h1>Biblioteca</h1></header>
+      <p class="sub-topo">Ponha aqui os áudios das músicas que você trouxe pelos links. O app reconhece cada arquivo pelo nome e coloca na música certa.</p>
+      <div class="bib-escolher">
+        <label class="soltar"><input type="file" multiple accept="${ACEITA}" data-bib="arquivos"><span>＋ Escolher áudios ou ZIP</span></label>
+        ${pasta ? `<label class="soltar soltar-2"><input type="file" webkitdirectory multiple data-bib="pasta"><span>Escolher uma pasta</span></label>` : ''}
+      </div>
+      <p class="ajuda">Vale VS (uma pasta ou ZIP por música, com Bateria.wav, Baixo.wav…, ou arquivos “Música - Bateria.wav”), um MP3 para a IA separar ou um playback para tocar inteiro.${pasta ? ' Também dá para arrastar e soltar aqui.' : ''}</p>
+      <div id="filaao">${htmlFilaAtual()}</div>
+      <div id="bib-listas"></div>
+      <p class="ajuda" id="bib-espaco"></p>`;
+    await desenharListas();
+    espaco().then(e => { const el = $('#bib-espaco'); if (el && e && e.quota) el.textContent = `Espaço usado no aparelho: ${mb(e.usage)} de ${mb(e.quota)}.`; });
+  };
+
+  const receber = async (itens, paraId) => {
+    if (!itens.length) return;
+    aviso('Lendo os arquivos…', 8000);
+    let arqs;
+    try { arqs = await lerEntradas(itens); } catch (e) { aviso('Não deu para abrir: ' + e.message, 4500); return; }
+    if (!arqs.length) { aviso('Nenhum arquivo de áudio encontrado.'); desenhar(); return; }
+    const todas = await musicas.todas();
+    let gs;
+    if (paraId) {
+      const m = todas.find(x => x.id === paraId);
+      gs = agruparArquivos(arqs.map(a => Object.assign({}, a, { caminho: 'm/' + a.nome })));
+      if (gs.length > 1) gs = [{ nome: m.titulo, arquivos: gs.flatMap(g => g.arquivos).sort((a, b) => ordemPista(a.tipo) - ordemPista(b.tipo)), modo: 'vs' }];
+      gs[0].alvo = paraId; gs[0].nome = m.titulo;
+    } else {
+      gs = ligarGrupos(agruparArquivos(arqs), todas);
+      for (const g of gs) g.auto = g.alvo !== 'nova';
+    }
+    $('#aviso').classList.remove('on');
+    grupos = gs;
+    desenhar();
+  };
+
+  const guardar = async () => {
+    const usar = grupos.filter(g => g.alvo !== 'nao');
+    const j = janela(`<h3>Guardando os áudios</h3><p class="j-txt" id="gstatus">Preparando…</p><div class="progresso"><i id="gbarra" style="width:0%"></i></div>`, { fechavel: false });
+    let nIA = 0;
+    try {
+      for (const [k, g] of usar.entries()) {
+        $('#gstatus').textContent = `${k + 1} de ${usar.length}: ${g.nome}`;
+        $('#gbarra').style.width = (k / usar.length * 100) + '%';
+        const m = g.alvo === 'nova' ? await musicaDoNome(g.nome) : await musicas.pegar(g.alvo);
+        if (!m) continue;
+        for (const p of m.pistas || []) await audios.apagar(p.audio);
+        delete m.fila;
+        m.ajustes = Object.assign({}, m.ajustes, { vol: {}, mudo: {}, solo: {} });
+        m.pistas = [];
+        if (g.arquivos.length > 1) {
+          for (const a of g.arquivos) m.pistas.push({ id: uid('p'), nome: a.nomePista || 'Pista', tipo: a.tipo, audio: await audios.salvar(a.blob) });
+        } else {
+          const audio = await audios.salvar(g.arquivos[0].blob);
+          m.pistas = [{ id: uid('p'), nome: 'Música completa', tipo: 'mix', audio }];
+          if (g.modo === 'ia') { m.fila = { audio, estado: 'esperando', desde: Date.now() + k }; nIA++; }
+        }
+        await musicas.salvar(m);
+        trocouAudio(m);
+      }
+    } catch (e) { aviso('Erro ao guardar: ' + e.message, 5000); }
+    finally { j.fechar(); }
+    pedirPersistencia();
+    grupos = null;
+    await desenhar();
+    aviso(`${usar.length} ${usar.length === 1 ? 'música pronta' : 'músicas prontas'} para tocar${nIA ? `; ${nIA} na fila da IA` : ''}.`, 3500);
+    if (nIA && !FILA.rodando && await podeRodarIA()) rodarFila();
+  };
+
+  tela.onchange = e => {
+    const t = e.target;
+    if (t.dataset.bib) { receber([...t.files].map(file => ({ file, caminho: file.webkitRelativePath || file.name })), t.dataset.id); t.value = ''; return; }
+    const li = t.closest('[data-g]'); if (!li || !grupos) return;
+    const g = grupos[+li.dataset.g];
+    if (t.matches('[data-alvo]')) { g.alvo = t.value; g.auto = false; desenharRevisao(); }
+    else if (t.type === 'radio') g.modo = t.value;
+  };
+  tela.onclick = async e => {
+    const b = e.target.closest('[data-acao]'); if (!b) return;
+    const a = b.dataset.acao;
+    if (a === 'cancelar-rev') { grupos = null; desenhar(); }
+    else if (a === 'guardar') guardar();
+    else if (a === 'rodar-fila') { if (await podeRodarIA()) rodarFila(); }
+    else if (a === 'parar-fila') pararFila();
+    else if (a === 'tentar' || a === 'inteira') {
+      const m = await musicas.pegar(b.dataset.id); if (!m || !m.fila) return;
+      if (a === 'tentar') { m.fila.estado = 'esperando'; delete m.fila.erro; await musicas.salvar(m); if (await podeRodarIA()) rodarFila(); }
+      else { delete m.fila; await musicas.salvar(m); }
+      desenharListas();
+    }
+  };
+  tela.ondragover = e => { if (grupos || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); tela.classList.add('soltando'); };
+  tela.ondragleave = e => { if (!tela.contains(e.relatedTarget)) tela.classList.remove('soltando'); };
+  tela.ondrop = async e => { if (grupos) return; e.preventDefault(); tela.classList.remove('soltando'); receber(await lerSoltura(e.dataTransfer)); };
+  FILA.aoMudar = () => { if (!grupos) desenharListas(); };
+  saindo = () => { FILA.aoMudar = null; tela.ondragover = tela.ondragleave = tela.ondrop = null; tela.classList.remove('soltando'); };
+  await desenhar();
+}
+
 /* ---------------- Repertórios ---------------- */
 async function telaRepertorios() {
   const lista = await repertorios.todos();
@@ -930,6 +1220,7 @@ async function telaRepertorio(id) {
         <a class="bt bt-pri ${r.musicas.length ? '' : 'off'}" href="#/palco/${encodeURIComponent(r.id)}">▲ Modo palco</a>
         <button class="bt" data-acao="add">＋ Músicas</button>
       </div>
+      ${(n => n ? `<a class="faixa-aviso" href="#/biblioteca"><b>${n} ${n === 1 ? 'música sem áudio' : 'músicas sem áudio'}</b><span>Pôr os áudios na Biblioteca ›</span></a>` : '')(r.musicas.filter(x => !por[x].pistas.length).length)}
       <ol class="lista lista-rep">${r.musicas.map((mid, i) => {
         const m = por[mid];
         const t = m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom;

@@ -21,12 +21,14 @@ export async function decodificar44(blob) {
  * Devolve [{id, nome, tipo, audio}]
  */
 export function separarArquivo(blob, eventos = {}) {
-  let worker = null;
+  let worker = null, rejeitar = null, cancelado = false;
   const promessa = (async () => {
     eventos.status && eventos.status('Lendo o áudio…');
     const { L, R } = await decodificar44(blob);
+    if (cancelado) throw new Error('Cancelado.');
     worker = new Worker(new URL('./separar-worker.js', import.meta.url), { type: 'module' });
     const res = await new Promise((ok, erro) => {
+      rejeitar = erro;
       worker.onmessage = e => {
         const m = e.data;
         if (m.type === 'status') eventos.status && eventos.status(m.texto);
@@ -52,7 +54,7 @@ export function separarArquivo(blob, eventos = {}) {
     }
     return pistas;
   })();
-  return { promessa, cancelar: () => { if (worker) { worker.terminate(); worker = null; } } };
+  return { promessa, cancelar: () => { cancelado = true; if (worker) { worker.terminate(); worker = null; } if (rejeitar) rejeitar(new Error('Cancelado.')); } };
 }
 
 /** baixa o modelo antes (para separar depois sem internet) */
