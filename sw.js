@@ -1,8 +1,8 @@
 /* Palco — service worker: o app abre sem internet depois da primeira visita. */
-const VERSAO = 'palco-v5';
+const VERSAO = 'palco-v6';
 const BASE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/motor.js', 'js/motor-worklet.js', 'js/musica.js',
+  'js/app.js', 'js/db.js', 'js/motor.js', 'js/motor-worklet.js', 'js/musica.js', 'js/visual.js', 'js/inicio.js',
   'js/codificar.js', 'js/demo.js', 'js/separar.js', 'js/separar-worker.js',
   'vendor/fflate.js',
   'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',

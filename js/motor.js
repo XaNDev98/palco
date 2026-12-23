@@ -2,6 +2,7 @@
 import { audios } from './db.js';
 
 let ctx = null, node = null, pronto = null;
+const BARRAS = 96; // colunas da onda do som
 const ouvintes = new Set();
 const estado = { pos: 0, dur: 0, tocando: false, contagem: 0 };
 
@@ -23,6 +24,16 @@ async function iniciar() {
   return pronto;
 }
 
+/** volume médio (RMS) da pista em cada coluna da onda; olha 1 a cada 8 pontos */
+function ondaDe(L, R, total) {
+  const passo = total / BARRAS;
+  return Array.from({ length: BARRAS }, (_, i) => {
+    let s = 0, n = 0;
+    for (let k = Math.floor(i * passo), f = Math.min(L.length, (i + 1) * passo); k < f; k += 8) { s += L[k] * L[k] + R[k] * R[k]; n += 2; }
+    return n ? Math.round(Math.sqrt(s / n) * 1000) / 1000 : 0;
+  });
+}
+
 /** decodifica um Blob de áudio na taxa do motor */
 export async function decodificar(blob) {
   await iniciar();
@@ -36,7 +47,10 @@ export const motor = {
   get sampleRate() { return ctx ? ctx.sampleRate : 44100; },
   iniciar,
 
-  /** carrega as pistas de uma música; aoProgresso(i, total) */
+  /** libera o som; precisa ser chamado dentro do toque da pessoa (iPhone) */
+  acordar() { iniciar().catch(() => { }); if (ctx && ctx.state !== 'running') ctx.resume().catch(() => { }); },
+
+  /** carrega as pistas de uma música; aoProgresso(i, total). Devolve a onda de cada pista. */
   async carregar(musica, aoProgresso) {
     await iniciar();
     const tracks = [];
@@ -50,10 +64,13 @@ export const motor = {
       const R = b.numberOfChannels > 1 ? b.getChannelData(1).slice() : L.slice();
       tracks.push({ L, R, gain: 0 });
     }
+    const total = tracks.reduce((a, t) => Math.max(a, t.L.length), 0);
+    const ondas = tracks.map(t => ondaDe(t.L, t.R, total));
     const trans = tracks.flatMap(t => [t.L.buffer, t.R.buffer]);
     node.port.postMessage({ type: 'load', tracks }, trans);
     estado.pos = 0; estado.tocando = false;
-    estado.dur = tracks.reduce((a, t) => Math.max(a, t.L.length), 0) / ctx.sampleRate;
+    estado.dur = total / ctx.sampleRate;
+    return ondas;
   },
 
   async tocar(opc = {}) {
@@ -62,7 +79,11 @@ export const motor = {
     node.port.postMessage({ type: 'play', countIn: opc.contagem || 0, beatSec: opc.batida || 0 });
     estado.tocando = true;
   },
-  pausar() { node && node.port.postMessage({ type: 'pause' }); estado.tocando = false; },
+  pausar() {
+    node && node.port.postMessage({ type: 'pause' });
+    estado.tocando = false; estado.contagem = 0;
+    for (const f of ouvintes) f({ type: 'count', beat: 0 }, estado); // tira o número da contagem da tela
+  },
   ir(seg) { node && node.port.postMessage({ type: 'seek', pos: seg }); estado.pos = seg; },
   parametros(p) { node && node.port.postMessage({ type: 'params', ...p }); },
 
