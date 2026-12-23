@@ -78,11 +78,11 @@ function opusTags() {
   return t;
 }
 
-const CFG = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 };
+const cfg = taxa => ({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: taxa });
 let suporte = null;
 export async function temOpus() {
   if (suporte != null) return suporte;
-  try { suporte = typeof AudioEncoder !== 'undefined' && !!(await AudioEncoder.isConfigSupported(CFG)).supported; }
+  try { suporte = typeof AudioEncoder !== 'undefined' && !!(await AudioEncoder.isConfigSupported(cfg(160000))).supported; }
   catch { suporte = false; }
   return suporte;
 }
@@ -99,7 +99,7 @@ async function para48k(L, R, sr) {
   return [r.getChannelData(0), r.getChannelData(1)];
 }
 
-async function opus(L, R, sr) {
+async function opus(L, R, sr, taxa) {
   [L, R] = await para48k(L, R || L, sr);
   const pacotes = [];
   let erro = null;
@@ -107,7 +107,7 @@ async function opus(L, R, sr) {
     output: chunk => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); pacotes.push({ d, dur: chunk.duration }); },
     error: e => { erro = e; },
   });
-  enc.configure(CFG);
+  enc.configure(cfg(taxa));
   const BLOCO = 48000;
   for (let i = 0; i < L.length; i += BLOCO) {
     const n = Math.min(BLOCO, L.length - i);
@@ -140,9 +140,9 @@ async function opus(L, R, sr) {
 }
 
 /** Codifica uma pista estéreo para guardar. */
-export async function codificar(L, R, sr) {
+export async function codificar(L, R, sr, taxa = 160000) {
   if (await temOpus()) {
-    try { return await opus(L, R, sr); } catch (e) { console.warn('Opus falhou, usando WAV', e); }
+    try { return await opus(L, R, sr, taxa); } catch (e) { console.warn('Opus falhou, usando WAV', e); }
   }
   return wav(L, R, sr);
 }

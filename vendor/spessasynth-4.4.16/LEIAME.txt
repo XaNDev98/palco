@@ -1,0 +1,4 @@
+SpessaSynth Core 4.4.16 (sintetizador MIDI) - https://github.com/spessasus/spessasynth_core - Apache-2.0 (ver LICENSE)
+stb-vorbis 0.0.8 - Apache-2.0 (ver LICENSE)
+fflate 0.8.3 - https://github.com/101arrowz/fflate - MIT, Copyright (c) 2023 Arjun Barrett
+Alteração feita aqui: só os caminhos dos "import" (para abrir sem empacotador) e o sourceMappingURL.

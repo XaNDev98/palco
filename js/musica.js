@@ -331,7 +331,7 @@ export function ligarGrupos(grupos, lista) {
   return grupos;
 }
 
-export const ICONES = { voz: '🎤', coro: '👥', bateria: '🥁', baixo: '🎸', violao: '🪕', guitarra: '🎸', teclado: '🎹', sanfona: '🪗', metais: '🎺', cordas: '🎻', click: '⏱', guia: '📣', outro: '🎵', mix: '🎶', resto: '🎼' };
+export const ICONES = { midi: '🎹', voz: '🎤', coro: '👥', bateria: '🥁', baixo: '🎸', violao: '🪕', guitarra: '🎸', teclado: '🎹', sanfona: '🪗', metais: '🎺', cordas: '🎻', click: '⏱', guia: '📣', outro: '🎵', mix: '🎶', resto: '🎼' };
 
 export const ESTILOS = ['Gospel', 'Católica', 'Sertanejo', 'Pagode', 'Samba', 'MPB / Pop Rock', 'Forró', 'Arrocha', 'Piseiro', 'Seresta', 'Axé', 'Internacional', 'São João', 'Brega', 'Romântico', 'Modão', 'Rock', 'Pop', 'Blues / Soul', 'Instrumental', 'Eletrônica', 'Reggae', 'Outros'];
 

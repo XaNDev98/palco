@@ -6,6 +6,7 @@ import { CATALOGO, A_MAO, TAMANHO, LICENCAS, paginaDe, urlDaPista, chaveArquivo,
 
 /* download em andamento: continua mesmo se a pessoa sair da tela */
 const BAIXA = { rodando: false, titulo: '', feito: 0, total: 0, n: 0, de: 0, parar: null, aoMudar: null };
+export const baixandoVS = () => BAIXA.rodando;
 const mudou = listas => { if (BAIXA.aoMudar) BAIXA.aoMudar(listas); };
 window.addEventListener('beforeunload', e => { if (BAIXA.rodando) { e.preventDefault(); e.returnValue = ''; } });
 

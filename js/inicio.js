@@ -3,6 +3,7 @@
  * Estúdio: painel com atalhos. Roteiro: o repertório do dia. Vitrine: capas grandes.
  */
 import { esc, formatarTempo, transporTom } from './musica.js';
+import { ehMidi } from './midi.js';
 import { ico, capaHtml, duracaoDe, duracaoTxt, quandoTxt } from './visual.js';
 
 export const LAYOUTS = {
@@ -22,7 +23,7 @@ export const escolhaLayoutHtml = atual => `<div class="layouts" role="radiogroup
 
 const tomDe = m => (m.tom && m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom || '');
 const link = m => '#/m/' + encodeURIComponent(m.id);
-const estado = m => (!(m.pistas || []).length ? '<span class="sem">sem áudio</span>' : m.fila ? 'fila da IA' : m.pistas.length === 1 ? 'inteira' : m.pistas.length + ' pistas');
+const estado = m => (!(m.pistas || []).length ? '<span class="sem">sem áudio</span>' : m.fila ? 'fila da IA' : ehMidi(m) ? 'MIDI' : m.pistas.length === 1 ? 'inteira' : m.pistas.length + ' pistas');
 
 /** linha da lista; extra = botão ao lado */
 export const linhaMusica = (m, extra = '') => `

@@ -12,6 +12,7 @@ App (PWA) de **VS multipista** para cantores, duplas e ministérios de louvor: a
 - **Cifra que muda de tom**: cole a cifra de qualquer site (acordes na linha de cima); os acordes mudam junto com o tom, com faixa dos acordes usados e rolagem com a música.
 - **Busca que já monta o repertório**: na aba Músicas, digite o nome ou cole um link do YouTube (botão **Colar**). Aparecem as músicas do app e as da internet (LRCLIB, com letra sincronizada, ou a ficha do vídeo); o **＋** de cada resultado traz a música para o app e já a inclui no repertório escolhido no topo (o último usado, ou “Meu repertório”, criado na hora). Tocar de novo no ✓ tira. Música sem áudio já abre com letra, cifra e vídeo, e pede o áudio quando você quiser.
 - **Biblioteca de áudios**: depois de trazer as músicas pelos links, solte os áudios de uma vez na aba **Biblioteca** (arquivos, uma pasta, um ZIP ou arrastando no computador). O app junta as pistas de cada música (pasta/ZIP com `Bateria.wav`, `Baixo.wav`… ou arquivos `Música - Bateria.wav`), reconhece a música pelo nome do arquivo (título e cantor, sem acento, ignorando “VS”, “playback”, número da faixa…) e mostra uma conferência antes de guardar. Arquivo que não combina com nenhuma vira música nova, com título, cantor e letra da LRCLIB quando acha. Um MP3 só entra na **fila da IA**: já toca inteiro na hora e, quando a IA termina, vira voz, bateria, baixo e harmonia. Cada música esperando áudio também tem o seu **＋**. E ao incluir uma música pela busca ou pelo link, o app já pede o áudio dela na hora (ou “Depois”).
+- **Pasta de playbacks**: MP3 e MP4 (do vídeo fica só o som) e MIDI/.kar. Cada MIDI é gravado no aparelho na primeira vez que abre, com uma pista por instrumento, e a letra de karaokê de dentro do arquivo já acompanha a música.
 - **VS grátis por estilo** (Repertórios › VS grátis): catálogo de gravações com licença Creative Commons (`js/catalogo.js`). O app baixa as pistas direto do Internet Archive e monta um repertório por estilo; os hinos e cânticos de Natal são do ccMixter, que a pessoa baixa no site e escolhe os arquivos. Cada música guarda o crédito e a licença (menu ⋯ do player).
 - **Tema escuro ou claro**: em Ajustes › Aparência. O escuro (padrão) cansa menos a vista no palco; o claro é melhor de dia; o automático segue o tema do celular.
 - **Abertura em karaokê**: a tela inicial abre com o nome Palco sendo “cantado” (a cor passa pela palavra com a bolinha), luzes de palco, microfone e barras de som.
@@ -50,6 +51,8 @@ js/musica.js             cifras e transposição, letra LRC, YouTube, LRCLIB
 js/db.js                 banco no aparelho (IndexedDB)
 js/catalogo.js           lista de VS grátis, créditos e licenças
 js/gratis.js             tela VS grátis (download e repertórios por estilo)
+js/midi.js               MIDI: guarda o arquivo e prepara as pistas
+js/midi-worker.js        lê o MIDI, acha a melodia e a letra, grava cada instrumento (SpessaSynth + FluidR3)
 js/codificar.js          Ogg Opus / WAV
 js/separar.js            separação por IA (página)
 js/separar-worker.js     separação por IA (worker: modelo, STFT/iSTFT)

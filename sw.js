@@ -1,8 +1,8 @@
 /* Palco — service worker: o app abre sem internet depois da primeira visita. */
-const VERSAO = 'palco-v9';
+const VERSAO = 'palco-v10';
 const BASE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/motor.js', 'js/motor-worklet.js', 'js/musica.js', 'js/visual.js', 'js/inicio.js', 'js/catalogo.js', 'js/gratis.js',
+  'js/app.js', 'js/db.js', 'js/motor.js', 'js/motor-worklet.js', 'js/musica.js', 'js/visual.js', 'js/inicio.js', 'js/catalogo.js', 'js/gratis.js', 'js/midi.js', 'js/midi-worker.js',
   'js/codificar.js', 'js/demo.js', 'js/separar.js', 'js/separar-worker.js',
   'vendor/fflate.js',
   'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
@@ -45,10 +45,23 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin !== location.origin) return;
+  // sintetizador de MIDI: grande e com a versão no endereço, fica guardado depois do primeiro uso
+  if (url.pathname.includes('/vendor/spessasynth-')) {
+    e.respondWith(caches.open('palco-midi').then(async c => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
 
   e.respondWith(caches.open(VERSAO).then(async c => {
+    // os arquivos do app só mudam todos juntos, na instalação de uma versão nova: nunca um novo com outro antigo
     const hit = await c.match(req, { ignoreSearch: true });
-    const rede = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => null);
-    return hit || (await rede) || (req.mode === 'navigate' ? c.match('index.html') : Response.error());
+    if (hit) return hit;
+    const rede = await fetch(req).catch(() => null);
+    return rede || (req.mode === 'navigate' ? c.match('index.html') : Response.error());
   }));
 });
