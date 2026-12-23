@@ -47,7 +47,7 @@ function estudio({ lista, reps, rep, ultimas, por, chips, filtrada }) {
   const recentes = ult.slice(1, 10);
   const semAudio = lista.filter(x => !(x.pistas || []).length).length;
   const r = rep && resumo(rep, por);
-  return `
+  return `<div class="duas"><div class="col-a">
     <a class="continuar" href="${link(m)}" data-tocar-musica="${esc(m.id)}">
       <span class="continuar-fundo">${capaHtml(m)}</span>${capaHtml(m, 'capa-g')}
       <span class="continuar-txt"><small>${ult[0] ? 'Continuar ensaiando' : 'Comece por aqui'}</small><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></span>
@@ -59,9 +59,10 @@ function estudio({ lista, reps, rep, ultimas, por, chips, filtrada }) {
     </div>
     ${rep ? `<div class="cartao-rep"><a href="#/r/${encodeURIComponent(rep.id)}"><small>${rep.quando ? esc(quandoTxt(rep.quando)) : 'Repertório'}</small><b>${esc(rep.nome)}</b><small>${r.txt}</small></a>
       ${r.ms.length ? `<a class="bt bt-pri" href="#/palco/${encodeURIComponent(rep.id)}">Modo palco</a>` : `<a class="bt" href="#/r/${encodeURIComponent(rep.id)}">Montar</a>`}</div>` : ''}
+    </div><div class="col-b">
     ${recentes.length ? titulo('Recentes') + `<div class="prateleira">${recentes.map(x => `<a href="${link(x)}">${capaHtml(x, 'capa-q')}<b>${esc(x.titulo)}</b></a>`).join('')}</div>` : ''}
     ${titulo('Todas as músicas', lista.length)}${chips}
-    <ul class="lista">${filtrada.map(x => linhaMusica(x)).join('')}</ul>`;
+    <ul class="lista">${filtrada.map(x => linhaMusica(x)).join('')}</ul></div></div>`;
 }
 
 /* ---- Roteiro ---- */
@@ -84,7 +85,7 @@ function roteiro({ reps, rep, por, tocadas, chips, filtrada, lista }) {
   }
   const fora = rep ? filtrada.filter(m => !rep.musicas.includes(m.id)) : filtrada;
   const haFora = rep ? lista.some(m => !rep.musicas.includes(m.id)) : lista.length;
-  return topo + (haFora ? titulo(rep ? 'Outras músicas' : 'Suas músicas') + chips + `<ul class="lista">${fora.map(m => linhaMusica(m)).join('') || '<li class="vazio-li">Nenhuma deste estilo fora do repertório.</li>'}</ul>` : '');
+  return `<div class="duas"><div class="col-a">${topo}</div>${haFora ? `<div class="col-b">${titulo(rep ? 'Outras músicas' : 'Suas músicas')}${chips}<ul class="lista">${fora.map(m => linhaMusica(m)).join('') || '<li class="vazio-li">Nenhuma deste estilo fora do repertório.</li>'}</ul></div>` : ''}</div>`;
 }
 
 /* ---- Vitrine ---- */
