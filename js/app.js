@@ -10,6 +10,7 @@ import {
   ico, icoPista, corPista, capaHtml, chaveAudio, medidaDe, duracaoDe, duracaoDoBlob,
   barrasDaOnda, caminhoDaOnda, ondaHtml, quandoTxt, duracaoTxt, repertorioDaVez,
 } from './visual.js';
+import { telaGratis } from './gratis.js';
 import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml } from './inicio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -312,6 +313,7 @@ const rotas = [
   [/^#\/palco\/(.+)$/, telaPalco],
   [/^#\/ajustes$/, telaAjustes],
   [/^#\/biblioteca$/, telaBiblioteca],
+  [/^#\/gratis$/, async () => { saindo = await telaGratis({ tela, aviso, confirmar }); }],
 ];
 let saindo = null;
 async function rotear() {
@@ -327,7 +329,7 @@ async function rotear() {
       break;
     }
   }
-  const aba = h.startsWith('#/repertorios') || h.startsWith('#/r/') ? 'repertorios' : h.startsWith('#/nova') ? 'nova' : h.startsWith('#/ajustes') ? 'ajustes' : h.startsWith('#/biblioteca') ? 'biblioteca' : 'musicas';
+  const aba = h.startsWith('#/repertorios') || h.startsWith('#/r/') || h.startsWith('#/gratis') ? 'repertorios' : h.startsWith('#/nova') ? 'nova' : h.startsWith('#/ajustes') ? 'ajustes' : h.startsWith('#/biblioteca') ? 'biblioteca' : 'musicas';
   for (const a of $$('#abas a')) a.classList.toggle('on', a.dataset.aba === aba);
   miniPlayer();
 }
@@ -367,6 +369,7 @@ async function telaMusicas() {
         <p>Cadastre suas músicas com as pistas separadas (VS) ou deixe a IA separar voz, bateria, baixo e harmonia de um áudio. Depois é só tirar o que quiser, mudar o tom e cantar com a letra na tela.</p>
         <div class="bts-col">
           <a class="bt bt-pri" href="#/nova">＋ Adicionar música</a>
+          <a class="bt" href="#/gratis">Baixar VS grátis por estilo</a>
           <button class="bt" data-acao="demo">Experimentar com a música de demonstração</button>
         </div>
       </div>`}`;
@@ -869,6 +872,7 @@ function menuMusica() {
       <button class="mi" data-acao2="exportar">⇪ Exportar música (para outro aparelho)</button>
       <button class="mi mi-perigo" data-acao2="apagar">🗑 Apagar música</button>
     </div>
+    ${m.credito ? `<p class="mi-credito"><a href="${esc(m.credito.pagina)}" target="_blank" rel="noopener">${esc(m.titulo)}</a>, ${esc(m.artista)}. Licença <a href="${esc(m.credito.url)}" target="_blank" rel="noopener">${esc(m.credito.licenca)}</a>.</p>` : ''}
     <div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
   j.el.onclick = async e => {
     const f = e.target.closest('[data-f]');
@@ -879,7 +883,7 @@ function menuMusica() {
     const acao = b.dataset.acao2;
     j.fechar();
     if (acao === 'zerar') {
-      P.aj = Object.assign(ajPadrao(), { fonte: aj.fonte, atraso: aj.atraso });
+      P.aj = Object.assign(ajPadrao(), { fonte: aj.fonte, atraso: aj.atraso, vol: { ...(m.volBase || {}) } });
       motor.parametros({ semis: 0, tempo: 1 }); motor.mixer(m.pistas, P.aj); salvarAjustes(); desenharDock(); desenharCorpo();
     } else if (acao === 'ressync') iniciarSync();
     else if (acao === 'partes') janelaPartes();
@@ -1077,6 +1081,7 @@ async function telaForm(id) {
       cifra: cif.texto,
       ajustes: m ? m.ajustes || {} : {},
       partes: (m && m.partes) || [],
+      ...(m && m.credito ? { credito: m.credito, volBase: m.volBase } : {}),
     };
     // nomes editados das pistas atuais
     for (const inp of $$('#atuais [data-p]')) { const p = restantes.find(x => x.id === inp.dataset.p); if (p) p.nome = $('[data-nome]', inp).value.trim() || p.nome; }
@@ -1388,7 +1393,7 @@ async function telaBiblioteca() {
         const m = g.alvo === 'nova' ? await musicaDoNome(g.nome) : await musicas.pegar(g.alvo);
         if (!m) continue;
         for (const p of m.pistas || []) await audios.apagar(p.audio);
-        delete m.fila;
+        delete m.fila; delete m.credito; delete m.volBase;
         m.ajustes = Object.assign({}, m.ajustes, { vol: {}, mudo: {}, solo: {} });
         m.pistas = [];
         if (g.arquivos.length > 1) {
@@ -1449,6 +1454,7 @@ async function telaRepertorios() {
   tela.innerHTML = `
     <header class="topo"><h1>Repertórios</h1><button class="bt bt-pri bt-peq" data-acao="novo">＋ Novo</button></header>
     <p class="sub-topo">Monte a sequência do show ou do culto e toque no modo palco: tela sempre acesa, letra grande e contagem antes de entrar.</p>
+    <a class="vs-convite" href="#/gratis"><span><b>VS grátis por estilo</b><small>Rock, pop, blues, instrumental, eletrônica, reggae e gospel</small></span><i>›</i></a>
     <ul class="lista">${lista.map(r => `<li><a class="item" href="#/r/${encodeURIComponent(r.id)}"><span class="capa capa-lista">${ico('lista')}</span><span class="item-txt"><b>${esc(r.nome)}</b><small>${r.musicas.length} ${r.musicas.length === 1 ? 'música' : 'músicas'}${r.quando ? ' · ' + esc(quandoTxt(r.quando, true)) : ''}</small></span></a></li>`).join('') || '<li class="vazio-li">Nenhum repertório ainda.</li>'}</ul>`;
   tela.onclick = async e => {
     if (!e.target.closest('[data-acao="novo"]')) return;

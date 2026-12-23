@@ -794,3 +794,22 @@ label.bt { flex-direction: row; color: var(--txt); font-size: 15px; }
   .ab-nome { font-size: 54px; }
   .ab-mic { width: 72px; height: 104px; }
 }
+
+/* ==================== VS grátis ==================== */
+.vs-secao { margin: 0 0 26px; }
+#vs-baixa .fila-atual { margin-bottom: 18px; }
+.vs-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.vs-topo h2 { flex: 1 1 150px; margin: 0; font-size: 19px; }
+.vs-topo h2 small { display: block; font-size: 12.5px; font-weight: 500; color: var(--txt-2); }
+.vs-ok { flex: none; width: 44px; text-align: center; color: var(--ok); font-weight: 800; }
+.vs-soltar { margin: 10px 0 6px; }
+.vs-secao .item-linha > .bt { flex: none; }
+.vs-creditos { margin: 0 0 20px; color: var(--txt-2); font-size: 13px; }
+.vs-creditos summary { padding: 12px 0; font-weight: 700; cursor: pointer; color: var(--txt); }
+.vs-creditos ul { padding-left: 18px; line-height: 1.7; }
+.vs-creditos a, .mi-credito a { color: var(--acento-txt); }
+.mi-credito { font-size: 13px; color: var(--txt-2); line-height: 1.5; padding: 10px 12px; margin: 0; }
+.vs-convite { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border-radius: 16px; background: var(--acento-fundo); border: 1px solid var(--acento-borda); color: var(--txt); text-decoration: none; }
+.vs-convite span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vs-convite small { color: var(--txt-2); font-size: 13px; }
+.vs-convite i { font-style: normal; font-size: 22px; color: var(--acento-txt); }
