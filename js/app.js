@@ -10,7 +10,7 @@ import {
   ico, icoPista, corPista, capaHtml, chaveAudio, medidaDe, duracaoDe, duracaoDoBlob,
   barrasDaOnda, caminhoDaOnda, ondaHtml, quandoTxt, duracaoTxt, repertorioDaVez,
 } from './visual.js';
-import { LAYOUTS, escolhaLayoutHtml, linhaMusica, saudacao, inicioHtml } from './inicio.js';
+import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml } from './inicio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -351,12 +351,8 @@ async function telaMusicas() {
   const [lista, reps] = await Promise.all([musicas.todas(), repertorios.todos()]);
   const estilos = [...new Set(lista.map(m => m.estilo).filter(Boolean))];
   if (!estilos.includes(prefs.get('filtroEstilo', ''))) prefs.set('filtroEstilo', '');
-  const titulo = lay === 'estudio' ? saudacao() : lay === 'vitrine' && lista.length ? 'Suas músicas' : 'Palco';
   tela.innerHTML = `
-    <header class="topo">
-      <div class="marca"><img class="logo" src="icons/favicon.svg" alt=""><div><h1>${titulo}</h1><p>sua banda no bolso</p></div></div>
-      <button class="bt bt-peq bt-layout" data-acao="layout" aria-label="Trocar o layout">${ico('layout')} ${LAYOUTS[lay].nome}</button>
-    </header>
+    ${aberturaHtml(lay)}
     <div class="busca">
       <input type="search" id="q" placeholder="Buscar música, cantor ou colar link do YouTube" autocomplete="off" enterkeyhint="search">
       <button class="bt bt-colar" data-acao="colar" aria-label="Colar link ou texto">Colar</button>

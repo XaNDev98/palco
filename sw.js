@@ -1,5 +1,5 @@
 /* Palco — service worker: o app abre sem internet depois da primeira visita. */
-const VERSAO = 'palco-v7';
+const VERSAO = 'palco-v8';
 const BASE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/motor.js', 'js/motor-worklet.js', 'js/musica.js', 'js/visual.js', 'js/inicio.js',

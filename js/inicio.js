@@ -32,7 +32,27 @@ export const linhaMusica = (m, extra = '') => `
   </a>${extra}</li>`;
 
 const titulo = (t, n) => `<h2 class="in-tit">${t}${n != null ? ` <small>${n}</small>` : ''}</h2>`;
-export const saudacao = () => { const h = new Date().getHours(); return h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'; };
+/** abertura: o nome do app como letra de karaokê, com luz de palco, microfone e som */
+export const aberturaHtml = layout => `
+  <header class="abertura">
+    <span class="ab-luz" aria-hidden="true"></span>
+    <span class="ab-som" aria-hidden="true">${[30, 52, 40, 74, 58, 92, 66, 46, 80, 60, 38, 70, 50, 84, 62, 44, 76, 54, 34, 64, 48, 72, 42, 56].map((h, i) => `<i style="--h:${h}%;--i:${i % 7}"></i>`).join('')}</span>
+    <div class="ab-txt">
+      <h1 class="ab-nome">Palco<span class="ab-canta" aria-hidden="true">Palco</span><span class="ab-bola" aria-hidden="true"><i></i></span></h1>
+      <p>Seu karaokê com a banda completa</p>
+    </div>
+    <svg class="ab-mic" viewBox="0 0 90 130" aria-hidden="true">
+      <g transform="rotate(24 45 65)">
+        <path d="M34 54h22l-5 66a6 6 0 0 1-12 0z" fill="#3a3d4c"/><path d="M38 56h6l-1 62a5 5 0 0 1-3-3z" fill="#5b5f73"/>
+        <rect x="42.5" y="66" width="6" height="11" rx="3" fill="#ffb23f"/>
+        <rect x="29" y="45" width="32" height="10" rx="4" fill="#ffb23f"/>
+        <path d="M23 27a22 22 0 1 1 44 0c0 8-3 14-7 18H30c-4-4-7-10-7-18z" fill="#c9ccd8"/>
+        <path d="M25 18h40M23 27h44M25 36h40M35 7v38M45 5v40M55 7v38" stroke="#7d8194" stroke-width="2" fill="none"/>
+        <path d="M30 20c2-6 6-9 11-10" stroke="#fff" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+      </g>
+    </svg>
+    <button class="bt bt-peq bt-layout" data-acao="layout" aria-label="Trocar o layout">${ico('layout')} ${LAYOUTS[layout].nome}</button>
+  </header>`;
 
 function resumo(rep, por) {
   const ms = rep.musicas.map(id => por[id]).filter(Boolean);
@@ -90,7 +110,7 @@ function roteiro({ reps, rep, por, tocadas, chips, filtrada, lista }) {
 
 /* ---- Vitrine ---- */
 function vitrine({ chips, filtrada }) {
-  return `${chips}<div class="vitrine">${filtrada.map(m => `<a href="${link(m)}">
+  return `${titulo("Suas músicas", filtrada.length)}${chips}<div class="vitrine">${filtrada.map(m => `<a href="${link(m)}">
     <span class="v-capa">${capaHtml(m, 'capa-q')}${tomDe(m) ? `<em class="tom">${esc(tomDe(m))}</em>` : ''}${(m.pistas || []).length ? `<button class="redondo" data-tocar-musica="${esc(m.id)}" aria-label="Tocar ${esc(m.titulo)}">${ico('tocar')}</button>` : ''}</span>
     <b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.artista ? ' · ' : ''}${estado(m)}</small></a>`).join('')}</div>`;
 }
