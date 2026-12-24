@@ -9,6 +9,7 @@ import {
 import {
   ico, icoPista, corPista, capaHtml, chaveAudio, medidaDe, duracaoDe, duracaoDoBlob,
   barrasDaOnda, caminhoDaOnda, ondaHtml, quandoTxt, duracaoTxt, repertorioDaVez,
+  conviteVS,
 } from './visual.js';
 import { telaGratis, baixandoVS } from './gratis.js';
 import { EXT_MIDI, preparandoMidi, ehMidi, lerMidi, fecharLeitor, porMidi, prepararMidi } from './midi.js';
@@ -77,7 +78,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 10; // igual ao número em sw.js
+const VERSAO_APP = 11; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1 });
 
 let salvarAjT = 0;
@@ -375,6 +376,7 @@ async function telaMusicas() {
       <input type="search" id="q" placeholder="Buscar música, cantor ou colar link do YouTube" autocomplete="off" enterkeyhint="search">
       <button class="bt bt-colar" data-acao="colar" aria-label="Colar link ou texto">Colar</button>
     </div>
+    ${lista.length ? `<div id="convite-vs">${conviteVS()}</div>` : ''}
     <div class="alvo" id="alvo" hidden></div>
     <ul class="lista" id="lista" hidden></ul>
     <div id="web"></div>
@@ -385,7 +387,7 @@ async function telaMusicas() {
         <p>Cadastre suas músicas com as pistas separadas (VS) ou deixe a IA separar voz, bateria, baixo e harmonia de um áudio. Depois é só tirar o que quiser, mudar o tom e cantar com a letra na tela.</p>
         <div class="bts-col">
           <a class="bt bt-pri" href="#/nova">＋ Adicionar música</a>
-          <a class="bt" href="#/gratis">Baixar VS grátis por estilo</a>
+          <a class="bt" href="#/gratis">${ico('baixar')} Baixar VS grátis por estilo</a>
           <button class="bt" data-acao="demo">Experimentar com a música de demonstração</button>
         </div>
       </div>`}`;
@@ -423,6 +425,7 @@ async function telaMusicas() {
     const t = vid ? '' : semAcento(bruto);
     const ini = $('#inicio');
     ini.hidden = !!bruto; $('#lista').hidden = !bruto;
+    const vs = $('#convite-vs'); if (vs) vs.hidden = !!bruto;
     const boas = $('#boas'); if (boas) boas.hidden = !!bruto || lista.length > 0;
     pintarAlvo();
     if (bruto) {
@@ -1419,6 +1422,7 @@ async function telaBiblioteca() {
       </div>
       <p class="ajuda">Vale VS (uma pasta ou ZIP por música, com Bateria.wav, Baixo.wav…, ou arquivos “Música - Bateria.wav”), um MP3 para a IA separar, playbacks em MP3 ou MP4 (do vídeo fica só o som) e MIDI ou .kar.${pasta ? ' Também dá para arrastar e soltar aqui.' : ''}</p>
       <div id="filaao">${htmlFilaAtual()}</div>
+      ${conviteVS()}
       <div id="bib-listas"></div>
       <p class="ajuda" id="bib-espaco"></p>`;
     await desenharListas();
@@ -1563,7 +1567,7 @@ async function telaRepertorios() {
   tela.innerHTML = `
     <header class="topo"><h1>Repertórios</h1><button class="bt bt-pri bt-peq" data-acao="novo">＋ Novo</button></header>
     <p class="sub-topo">Monte a sequência do show ou do culto e toque no modo palco: tela sempre acesa, letra grande e contagem antes de entrar.</p>
-    <a class="vs-convite" href="#/gratis"><span><b>VS grátis por estilo</b><small>Rock, pop, blues, instrumental, eletrônica, reggae e gospel</small></span><i>›</i></a>
+    ${conviteVS()}
     <ul class="lista">${lista.map(r => `<li><a class="item" href="#/r/${encodeURIComponent(r.id)}"><span class="capa capa-lista">${ico('lista')}</span><span class="item-txt"><b>${esc(r.nome)}</b><small>${r.musicas.length} ${r.musicas.length === 1 ? 'música' : 'músicas'}${r.quando ? ' · ' + esc(quandoTxt(r.quando, true)) : ''}</small></span></a></li>`).join('') || '<li class="vazio-li">Nenhum repertório ainda.</li>'}</ul>`;
   tela.onclick = async e => {
     if (!e.target.closest('[data-acao="novo"]')) return;

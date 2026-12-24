@@ -15,6 +15,7 @@ const SVG = {
   feito: '<path d="m5.5 12.5 4.2 4.2 8.8-9.2"/>',
   seta: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   voltar: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  baixar: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   marcar: '<path d="M6 20V4.5h11l-2.5 4 2.5 4H6"/>',
   lixo: '<path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7"/>',
   microfone: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
@@ -26,6 +27,8 @@ const SVG = {
   metronomo: '<path d="M9 4h6l3.500 16h-13zM12 16l5.500-9M7 15.500h10"/>',
   nota: '<path d="M9 17.500V6l10-2v11.500"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/>',
 };
+/** cartão que leva aos VS grátis */
+export const conviteVS = () => `<a class="vs-convite" href="#/gratis"><span class="vs-ico">${ico('baixar')}</span><span class="vs-txt"><b>Baixar VS grátis</b><small>Rock, pop, blues, gospel e outros</small></span><i>›</i></a>`;
 export const ico = (nome, classe = '') => `<svg class="ico ${classe}" viewBox="0 0 24 24" aria-hidden="true">${SVG[nome] || SVG.nota}</svg>`;
 
 const ICO_PISTA = { voz: 'microfone', coro: 'vozes', bateria: 'tambor', baixo: 'violao', violao: 'violao', guitarra: 'violao', teclado: 'teclas', sanfona: 'teclas', metais: 'sopro', click: 'metronomo', guia: 'marcar' };

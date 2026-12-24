@@ -1,7 +1,7 @@
 /* Palco — tela "VS grátis": baixa músicas do catálogo aberto e monta um repertório por estilo. */
 import { musicas, audios, repertorios, uid, pedirPersistencia } from './db.js';
 import { esc } from './musica.js';
-import { capaHtml } from './visual.js';
+import { capaHtml, ico } from './visual.js';
 import { CATALOGO, A_MAO, TAMANHO, LICENCAS, paginaDe, urlDaPista, chaveArquivo, fichaDo, volumeDo } from './catalogo.js';
 
 /* download em andamento: continua mesmo se a pessoa sair da tela */
@@ -108,10 +108,10 @@ export async function telaGratis({ tela, aviso, confirmar }) {
     el.innerHTML = CATALOGO.map(s => {
       const faltam = s.musicas.filter(x => !tem.has(idDe(x)));
       return `<section class="vs-secao"><div class="vs-topo"><h2>${esc(s.nome)}<small>${s.musicas.length} músicas</small></h2>${verRep(s)}
-        ${faltam.length ? `<button class="bt bt-pri bt-peq" data-vs="secao" data-id="${s.id}">Baixar ${faltam.length === s.musicas.length ? 'tudo' : 'o resto'} · ${tam(faltam)} MB</button>` : ''}</div>
+        ${faltam.length ? `<button class="bt bt-pri bt-peq" data-vs="secao" data-id="${s.id}">${ico('baixar')} Baixar ${faltam.length === s.musicas.length ? 'tudo' : 'o resto'} · ${tam(faltam)} MB</button>` : ''}</div>
         ${s.nota ? `<p class="ajuda">${esc(s.nota)}</p>` : ''}
         <ul class="lista">${s.musicas.map(x => linha(x, tem.has(idDe(x)), tem.has(idDe(x)) ? '<span class="vs-ok" aria-label="Já está no app">✓</span>'
-          : `<button class="bt-incluir" data-vs="uma" data-id="${x.id}" aria-label="Baixar ${esc(x.titulo)}">＋</button>`)).join('')}</ul></section>`;
+          : `<button class="bt-incluir" data-vs="uma" data-id="${x.id}" aria-label="Baixar ${esc(x.titulo)}">${ico('baixar')}</button>`)).join('')}</ul></section>`;
     }).join('') + `
       <section class="vs-secao"><div class="vs-topo"><h2>${esc(A_MAO.nome)}<small>${A_MAO.musicas.length} músicas</small></h2>${verRep(A_MAO)}</div>
         <p class="ajuda">O site destas músicas (ccMixter) não deixa um app baixar. Toque em <b>Abrir</b>, baixe lá as pistas da música e depois escolha todos os arquivos aqui, de uma vez. O app reconhece cada um.</p>
