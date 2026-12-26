@@ -53,7 +53,7 @@ export function capaHtml(m, classe = '') {
 document.addEventListener('error', e => { if (e.target.matches && e.target.matches('.capa img')) e.target.remove(); }, true);
 
 /* ---- medida do áudio (duração e onda), guardada na música ---- */
-export const chaveAudio = m => (m.pistas || []).map(p => p.audio).join();
+export const chaveAudio = m => (m.pistas || []).map(p => p.audio).join() || (m.youtube ? 'yt:' + m.youtube : '');
 export const medidaDe = m => (m.medida && m.medida.de === chaveAudio(m) ? m.medida : null);
 export const duracaoDe = m => { const x = medidaDe(m); return x ? x.dur : 0; };
 

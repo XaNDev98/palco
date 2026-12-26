@@ -5,6 +5,7 @@ let ctx = null, node = null, pronto = null;
 const BARRAS = 96; // colunas da onda do som
 const ouvintes = new Set();
 const estado = { pos: 0, dur: 0, tocando: false, contagem: 0 };
+let externo = null; // quem toca no lugar das pistas (o player do YouTube)
 
 async function iniciar() {
   if (pronto) return pronto;
@@ -15,6 +16,7 @@ async function iniciar() {
     node.connect(ctx.destination);
     node.port.onmessage = e => {
       const m = e.data;
+      if (externo) return;
       if (m.type === 'pos') { estado.pos = m.pos; estado.dur = m.dur; estado.tocando = m.playing; }
       else if (m.type === 'ended') { estado.tocando = false; }
       else if (m.type === 'count') { estado.contagem = m.beat; }
@@ -43,6 +45,13 @@ export async function decodificar(blob) {
 
 export const motor = {
   estado,
+  /** troca quem toca: um controle {tocar, pausar, ir, parametros} ou null para as pistas */
+  usar(c) {
+    if (c && !externo && node) { node.port.postMessage({ type: 'pause' }); node.port.postMessage({ type: 'load', tracks: [] }); }
+    externo = c;
+  },
+  get externo() { return !!externo; },
+  avisar(m) { for (const f of ouvintes) f(m, estado); },
   ouvir(f) { ouvintes.add(f); return () => ouvintes.delete(f); },
   get sampleRate() { return ctx ? ctx.sampleRate : 44100; },
   iniciar,
@@ -52,6 +61,7 @@ export const motor = {
 
   /** carrega as pistas de uma música; aoProgresso(i, total). Devolve a onda de cada pista. */
   async carregar(musica, aoProgresso) {
+    externo = null;
     await iniciar();
     const tracks = [];
     const pistas = musica.pistas || [];
@@ -74,18 +84,20 @@ export const motor = {
   },
 
   async tocar(opc = {}) {
+    if (externo) { externo.tocar(); return; }
     await iniciar();
     if (ctx.state !== 'running') await ctx.resume();
     node.port.postMessage({ type: 'play', countIn: opc.contagem || 0, beatSec: opc.batida || 0 });
     estado.tocando = true;
   },
   pausar() {
-    node && node.port.postMessage({ type: 'pause' });
+    if (externo) externo.pausar();
+    else node && node.port.postMessage({ type: 'pause' });
     estado.tocando = false; estado.contagem = 0;
     for (const f of ouvintes) f({ type: 'count', beat: 0 }, estado); // tira o número da contagem da tela
   },
-  ir(seg) { node && node.port.postMessage({ type: 'seek', pos: seg }); estado.pos = seg; },
-  parametros(p) { node && node.port.postMessage({ type: 'params', ...p }); },
+  ir(seg) { if (externo) { externo.ir(seg); return; } node && node.port.postMessage({ type: 'seek', pos: seg }); estado.pos = seg; },
+  parametros(p) { if (externo) { externo.parametros(p); return; } node && node.port.postMessage({ type: 'params', ...p }); },
 
   /** volumes efetivos a partir do mixer {vol, mudo, solo} */
   mixer(pistas, aj) {

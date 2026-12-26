@@ -4,7 +4,7 @@ import { motor } from './motor.js';
 import {
   lerCifra, cifraHtml, acordesDaCifra, transporTom, lerLRC, escreverLRC, temSync,
   idYouTube, fichaYouTube, buscarLetras, tipoDaPista, ICONES, ESTILOS, formatarTempo, semAcento, esc,
-  EXT_AUDIO, palavras, agruparArquivos, ligarGrupos, ordemPista,
+  EXT_AUDIO, palavras, agruparArquivos, ligarGrupos, ordemPista, tocaYouTube, semSom, semisDe, buscaYouTube,
 } from './musica.js';
 import {
   ico, icoPista, corPista, capaHtml, chaveAudio, medidaDe, duracaoDe, duracaoDoBlob,
@@ -13,6 +13,8 @@ import {
 } from './visual.js';
 import { telaGratis, baixandoVS } from './gratis.js';
 import { EXT_MIDI, preparandoMidi, ehMidi, lerMidi, fecharLeitor, porMidi, prepararMidi } from './midi.js';
+import { abrirYouTube, fecharYouTube, avisoNoVideo, VELOCIDADES } from './youtube.js';
+import { chaveYouTube, testarChave, buscarNoYouTube } from './busca-youtube.js';
 import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml } from './inicio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -78,19 +80,166 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 11; // igual ao número em sw.js
-const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1 });
+const VERSAO_APP = 12; // igual ao número em sw.js
+const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
 function salvarAjustes() {
   clearTimeout(salvarAjT);
-  salvarAjT = setTimeout(() => { if (P.musica) { P.musica.ajustes = P.aj; musicas.salvar(P.musica); } }, 600);
+  salvarAjT = setTimeout(guardarAjustes, 600);
+}
+function guardarAjustes() {
+  clearTimeout(salvarAjT); salvarAjT = 0;
+  if (P.musica) { P.musica.ajustes = P.aj; musicas.salvar(P.musica); }
+}
+
+/* ---------------- música que toca pelo YouTube ---------------- */
+let ytVolta = null; // onde o vídeo parou, para continuar ao trocar de layout ou voltar da edição
+function abrirVideo(m) {
+  const cx = $('#yt'); if (!cx) return;
+  cx.hidden = false;
+  cx.parentElement.classList.add('com-yt');
+  if (P.musica && P.musica.id === m.id && motor.externo && cx.querySelector('iframe')) return;
+  if (!motor.externo) motor.pausar();
+  P.musica = m;
+  P.aj = Object.assign(ajPadrao(), m.ajustes || {});
+  P.linhas = lerLRC(m.lrc);
+  P.linhaAtual = -1;
+  P.sync = null;
+  const tempo = VELOCIDADES.reduce((a, b) => (Math.abs(b - P.aj.tempo) < Math.abs(a - P.aj.tempo) ? b : a));
+  P.aj.tempo = tempo;
+  const v = ytVolta && ytVolta.id === m.id && ytVolta.video === m.youtube && Date.now() - ytVolta.quando < 600000 && !$('.palco') ? ytVolta : null; // no modo palco começa sempre do início
+  ytVolta = null;
+  if ('mediaSession' in navigator) { // quem cuida dos botões do aparelho agora é o próprio YouTube
+    navigator.mediaSession.metadata = null;
+    for (const a of ['play', 'pause', 'seekbackward', 'seekforward', 'nexttrack', 'previoustrack']) try { navigator.mediaSession.setActionHandler(a, null); } catch { }
+  }
+  abrirYouTube(cx, m.youtube, {
+    tempo, inicio: v ? v.pos : 0, tocar: !!(v && v.tocando && Date.now() - v.quando < 4000),
+    aoTocar: () => { $('#yt')?.classList.remove('chamar'); manterTelaAcesa(true); },
+    aoTravar: () => { $('#yt')?.classList.add('chamar'); aviso('Toque no ▶ do próprio vídeo para começar.', 5000); },
+    aoDurar: dur => { if (P.musica === m && Math.abs(duracaoDe(m) - dur) > 1) { m.medida = { de: chaveAudio(m), dur }; musicas.salvar(m); } },
+    aoErro: txt => {
+      avisoNoVideo(`<div class="yt-erro"><p>${esc(txt)}</p><div class="linha-bts"><button class="bt bt-pri bt-peq" data-acao="yt-trocar">Pôr outro vídeo</button><a class="bt bt-peq" href="https://youtu.be/${esc(m.youtube)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a></div></div>`);
+      atualizarTransporte();
+    },
+  });
+}
+/** o vídeo precisa ficar à vista: ao sair da tela, ele para */
+function largarVideo() {
+  if (!motor.externo) return;
+  if (P.musica) {
+    ytVolta = { id: P.musica.id, video: P.musica.youtube, pos: motor.estado.pos, tocando: motor.estado.tocando, quando: Date.now() };
+    if (salvarAjT) guardarAjustes();
+  }
+  fecharYouTube();
+  P.musica = null;
+  manterTelaAcesa(false);
+}
+/** chave gratuita do Google, criada pela pessoa, para ver os resultados do YouTube dentro do app */
+function janelaChave(aoGuardar) {
+  const j = janela(`<h3>Busca do YouTube dentro do Palco</h3>
+    <p class="j-txt">O Google pede uma chave gratuita, que você cria uma vez na sua conta (é mais fácil no computador):</p>
+    <ol class="passos">
+      <li>Abra a <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3 ↗</a>, crie um projeto se ele pedir e toque em <b>Ativar</b>.</li>
+      <li>Em <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credenciais ↗</a>, toque em <b>Criar credenciais › Chave de API</b>.</li>
+      <li>Na chave, em <b>Restrições de aplicativo › Sites</b>, ponha <b class="copiavel">${esc(location.origin)}/*</b>. Assim ela só funciona no Palco.</li>
+      <li>Copie a chave e cole aqui.</li>
+    </ol>
+    <input class="campo" id="ytchave" type="password" autocomplete="off" placeholder="Chave de API" aria-label="Chave de API do YouTube" value="${esc(chaveYouTube.get())}">
+    <p class="ajuda" id="ytchave-st">Ela fica só neste aparelho e só é enviada ao Google. O limite gratuito é de umas 100 buscas por dia.</p>
+    <div class="j-bts">${chaveYouTube.get() ? '<button class="bt" data-tirar>Tirar a chave</button>' : ''}<button class="bt" data-fechar>Cancelar</button><button class="bt bt-pri" data-ok>Conferir e guardar</button></div>`);
+  j.el.onclick = async e => {
+    if (e.target.closest('[data-tirar]')) { chaveYouTube.set(''); j.fechar(); aviso('Chave retirada.'); aoGuardar(); return; }
+    const ok = e.target.closest('[data-ok]'); if (!ok) return;
+    const v = $('#ytchave').value.trim(), st = $('#ytchave-st');
+    if (!v) { $('#ytchave').focus(); return; }
+    ok.disabled = true; st.textContent = 'Conferindo com o Google…';
+    try { await testarChave(v); chaveYouTube.set(v); j.fechar(); aviso('Pronto: a busca do YouTube agora aparece dentro do Palco.', 4000); aoGuardar(); }
+    catch (err) { ok.disabled = false; st.innerHTML = `<span class="sem">${esc(err.message)}</span>`; }
+  };
+}
+/** de volta do YouTube com o link copiado: usa sozinho, se a pessoa já deixou o Palco colar antes */
+async function voltarDoYouTube() {
+  const para = prefs.get('ytPara', null);
+  if (!para || document.visibilityState !== 'visible' || !document.hasFocus() || Date.now() - para.quando > 20 * 60000 || Date.now() - para.quando < 1500) return;
+  try {
+    if ((await navigator.permissions.query({ name: 'clipboard-read' })).state !== 'granted') return;
+    const vid = idYouTube((await navigator.clipboard.readText()).trim());
+    if (!vid || vid === prefs.get('ytUltimo', '')) return;
+    prefs.set('ytUltimo', vid); prefs.set('ytPara', null);
+    if (para.id) { $('#camada').click(); await usarVideo(para.id, vid); return; }
+    const q = $('#q'); if (q) { q.value = 'https://youtu.be/' + vid; q.oninput(); }
+  } catch { }
+}
+window.addEventListener('focus', voltarDoYouTube);
+
+/** pôr (ou trocar) o vídeo de uma música: procurar no YouTube e colar o link */
+function janelaVideo(m) {
+  const comChave = !!chaveYouTube.get();
+  const j = janela(`<h3>${m.youtube ? 'Pôr outro vídeo' : 'Tocar pelo YouTube'}</h3>
+    ${comChave ? '<p class="j-txt">Escolha a versão:</p>' : '<p class="j-txt"><b>1.</b> Procure no YouTube a versão que você quer e copie o link (Compartilhar › Copiar link).</p>'}
+    <div class="yt-procurar">${[['playback', 'Playback'], ['karaokê', 'Karaokê'], ['', 'Original']].map(([x, n]) => comChave ? `<button class="chip" data-ver="${x}">${n}</button>` : `<a class="bt bt-peq" data-procurar href="${esc(buscaYouTube(m, x))}" target="_blank" rel="noopener">${n} ↗</a>`).join('')}</div>
+    <div id="ytver"></div>
+    <p class="j-txt">${comChave ? 'Ou cole um link:' : '<b>2.</b> Volte aqui e cole o link.'}</p>
+    <div class="linha-in"><input class="campo" id="ytlink" placeholder="https://youtu.be/…" autocomplete="off" aria-label="Link do YouTube"><button class="bt" data-colar>Colar</button></div>
+    <p class="ajuda">Precisa de internet. Pelo YouTube não dá para mudar o tom do som nem tirar instrumentos: procure uma versão no seu tom.</p>
+    <div class="j-bts"><button class="bt" data-fechar>Cancelar</button><button class="bt bt-pri" data-ok>Usar este vídeo</button></div>`);
+  const inp = $('#ytlink');
+  const usar = async () => {
+    const vid = idYouTube(inp.value);
+    if (!vid) { aviso('Cole um link do YouTube.'); inp.focus(); return; }
+    j.fechar();
+    prefs.set('ytPara', null);
+    await usarVideo(m.id, vid);
+  };
+  const ver = async x => {
+    for (const b of $$('[data-ver]', j.el)) b.classList.toggle('on', b.dataset.ver === x);
+    const el = $('#ytver'); el.dataset.x = x; el.innerHTML = '<p class="ajuda">Procurando no YouTube…</p>';
+    let html;
+    try { html = `<ul class="lista yt-versoes">${(await buscarNoYouTube([m.titulo, m.artista, x].filter(Boolean).join(' '))).map(v => `<li><button class="item" data-versao="${v.youtube}">${capaHtml(v)}<span class="item-txt"><b class="duas-linhas">${esc(v.video)}</b><small>${esc(v.canal)}</small></span></button></li>`).join('') || '<li class="vazio-li">Nenhum vídeo encontrado.</li>'}</ul>`; }
+    catch (err) { html = `<p class="ajuda">${esc(err.message)}</p>`; }
+    if (el.isConnected && el.dataset.x === x) el.innerHTML = html;
+  };
+  if (comChave) ver('playback');
+  j.el.onclick = async e => {
+    const vb = e.target.closest('[data-ver]'), vs = e.target.closest('[data-versao]');
+    if (vb) ver(vb.dataset.ver);
+    else if (vs) { inp.value = 'https://youtu.be/' + vs.dataset.versao; usar(); }
+    else if (e.target.closest('[data-procurar]')) prefs.set('ytPara', { id: m.id, quando: Date.now() }); // se a pessoa compartilhar o vídeo com o Palco, ele vem para esta música
+    else if (e.target.closest('[data-colar]')) {
+      try { inp.value = (await navigator.clipboard.readText()).trim(); } catch { inp.focus(); aviso('Toque e segure no campo e escolha “Colar”.', 3500); return; }
+      if (idYouTube(inp.value)) usar(); else aviso('O que você copiou não é um link do YouTube.', 3500);
+    } else if (e.target.closest('[data-ok]')) usar();
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') usar(); };
+}
+async function guardarVideo(id, vid) {
+  if (P.musica && P.musica.id === id && salvarAjT) guardarAjustes();
+  const m = await musicas.pegar(id); if (!m) return false;
+  if (m.youtube !== vid) {
+    m.youtube = vid;
+    m.capa = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+    if (m.ajustes) { m.ajustes.atraso = 0; m.ajustes.acertada = false; } // outra gravação: a letra precisa ser acertada de novo
+    await musicas.salvar(m);
+  }
+  return true;
+}
+async function usarVideo(id, vid) {
+  if (!await guardarVideo(id, vid)) return;
+  if (P.musica && P.musica.id === id && !motor.externo) { motor.pausar(); P.musica = null; }
+  P.tocarAoAbrir = id;
+  const h = '#/m/' + encodeURIComponent(id);
+  if (location.hash === h || location.hash.startsWith('#/palco/')) rotear(); else location.hash = h;
 }
 
 /** devolve false se a pessoa já abriu outra música enquanto esta era preparada */
 let abrindo = 0;
 async function abrirNoMotor(m) {
   const vez = ++abrindo;
+  if (tocaYouTube(m)) { abrirVideo(m); return; }
+  if (motor.externo) { fecharYouTube(); P.musica = null; }
+  const cx = $('#yt'); if (cx) { cx.hidden = true; cx.parentElement.classList.remove('com-yt'); }
   if (ehMidi(m)) {
     motor.pausar();
     const pronta = await prepararMidi(m.id, (texto, f) => {
@@ -129,7 +278,7 @@ async function abrirNoMotor(m) {
 
 function tomAtual() {
   const m = P.musica; if (!m) return '';
-  return m.tom ? transporTom(m.tom, P.aj.semis) : '';
+  return m.tom ? transporTom(m.tom, tocaYouTube(m) ? P.aj.semisCifra : P.aj.semis) : '';
 }
 function batidaSeg() {
   const bpm = P.musica && P.musica.bpm;
@@ -137,9 +286,9 @@ function batidaSeg() {
 }
 async function tocarPausar() {
   if (!P.musica || P.carregando) return;
-  if (!(P.musica.pistas || []).length) { aviso('Esta música ainda não tem áudio. Toque em “Adicionar o áudio”.', 3500); return; }
+  if (semSom(P.musica)) { aviso('Esta música ainda não tem áudio. Escolha um arquivo ou um vídeo do YouTube.', 3500); return; }
   if (motor.estado.tocando || motor.estado.contagem) { motor.pausar(); motor.estado.contagem = 0; atualizarTransporte(); return; }
-  const cont = prefs.get('contagem', true) && motor.estado.pos < 0.3 ? prefs.get('batidas', 4) : 0;
+  const cont = !motor.externo && prefs.get('contagem', true) && motor.estado.pos < 0.3 ? prefs.get('batidas', 4) : 0;
   await motor.tocar({ contagem: cont, batida: batidaSeg() });
   manterTelaAcesa(true);
   atualizarTransporte();
@@ -237,7 +386,7 @@ function atualizarLetra() {
     for (let k = 0; k < els.length; k++) els[k].className = k === i ? 'l-atual' : k < i ? 'l-passou' : '';
     const el = els[Math.max(0, i)];
     if (el && !box.dataset.mexendo) {
-      const alvo = el.offsetTop - box.clientHeight * 0.35;
+      const alvo = el.offsetTop - box.offsetTop - box.clientHeight * 0.35;
       box.scrollTo({ top: alvo, behavior: 'smooth' });
     }
   }
@@ -373,12 +522,13 @@ async function telaMusicas() {
   tela.innerHTML = `
     ${aberturaHtml(lay)}
     <div class="busca">
-      <input type="search" id="q" placeholder="Buscar música, cantor ou colar link do YouTube" autocomplete="off" enterkeyhint="search">
+      <input type="search" id="q" placeholder="Buscar no app e no YouTube, ou colar link" autocomplete="off" enterkeyhint="search">
       <button class="bt bt-colar" data-acao="colar" aria-label="Colar link ou texto">Colar</button>
     </div>
     ${lista.length ? `<div id="convite-vs">${conviteVS()}</div>` : ''}
     <div class="alvo" id="alvo" hidden></div>
     <ul class="lista" id="lista" hidden></ul>
+    <div id="ytb"></div>
     <div id="web"></div>
     <div id="inicio"></div>
     ${lista.length ? '' : `
@@ -417,13 +567,48 @@ async function telaMusicas() {
   const pintarAlvo = () => {
     const el = $('#alvo');
     el.hidden = !q.value.trim();
-    el.innerHTML = `<span>＋ inclui em</span><button class="chip on" data-acao="trocar-alvo">${esc(alvo ? alvo.nome : 'Meu repertório')} ▾</button>${alvo ? `<a class="link" href="#/r/${encodeURIComponent(alvo.id)}">ver (${alvo.musicas.length})</a>` : ''}`;
+    el.innerHTML = `<span>O que você escolher entra em</span><button class="chip on" data-acao="trocar-alvo">${esc(alvo ? alvo.nome : NOME_PESQUISAS)} ▾</button>${alvo ? `<a class="link" href="#/r/${encodeURIComponent(alvo.id)}">ver (${alvo.musicas.length})</a>` : ''}`;
+  };
+  /* busca direta no YouTube: dentro do app com a chave do Google; sem ela, abre o YouTube com a busca pronta */
+  let ytb = { q: '', itens: null, estado: '' };
+  const TIPOS_YT = [['', 'Tudo'], ['playback', 'Playback'], ['karaokê', 'Karaokê']];
+  const textoYt = () => [q.value.trim(), prefs.get('tipoYt', '')].filter(Boolean).join(' ');
+  const pintarYt = () => {
+    const el = $('#ytb'), bruto = q.value.trim();
+    if (!bruto || idYouTube(bruto)) { el.innerHTML = ''; return; }
+    const tem = !!chaveYouTube.get(), url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(textoYt());
+    const pronta = ytb.q === textoYt();
+    el.innerHTML = `<div class="sec yt-sec">No YouTube</div>
+      <div class="chips">${TIPOS_YT.map(([v, n]) => `<button class="chip${prefs.get('tipoYt', '') === v ? ' on' : ''}" data-tipo-yt="${v}">${n}</button>`).join('')}</div>
+      ${!tem ? `<a class="bt bt-pri bt-tocar-ja" href="${esc(url)}" target="_blank" rel="noopener" data-abrir-youtube>${ico('tocar')} Procurar no YouTube ↗</a>
+          <p class="ajuda yt-dica">Escolha o vídeo lá, copie o link e volte. No Android com o app instalado, também dá por Compartilhar › Palco. <button class="link" data-acao="yt-chave">Ver os resultados aqui dentro</button></p>`
+      : pronta && ytb.itens ? `<ul class="lista">${ytb.itens.map((x, i) => {
+          const m = lista.find(y => y.youtube === x.youtube), dentro = !!m && !!noAlvo(m.id);
+          return `<li class="item-linha"><button class="item" data-abrir-yt="${i}">${capaHtml(x)}<span class="item-txt"><b class="duas-linhas">${esc(x.video)}</b><small>${esc(x.canal)}</small></span></button>${btIncluir('y:' + i, dentro)}</li>`;
+        }).join('') || '<li class="vazio-li">Nenhum vídeo encontrado.</li>'}</ul>
+          <a class="link yt-mais" href="${esc(url)}" target="_blank" rel="noopener" data-abrir-youtube>Abrir no YouTube ↗</a>`
+      : pronta && ytb.estado ? `<p class="ajuda web-st">${esc(ytb.estado)}</p>${ytb.estado === 'Procurando no YouTube…' ? '' : `<div class="linha-bts yt-dica"><button class="bt bt-peq" data-acao="yt-buscar">Tentar de novo</button><a class="bt bt-peq" href="${esc(url)}" target="_blank" rel="noopener" data-abrir-youtube>Abrir no YouTube ↗</a><button class="bt bt-peq" data-acao="yt-chave">Chave</button></div>`}`
+      : `<button class="bt bt-pri bt-tocar-ja" data-acao="yt-buscar">${ico('tocar')} Procurar no YouTube</button>`}`;
+  };
+  const procurarYt = async () => {
+    const texto = textoYt();
+    if (!q.value.trim() || idYouTube(q.value) || !chaveYouTube.get()) return;
+    const minha = ytb = { q: texto, itens: null, estado: 'Procurando no YouTube…' };
+    pintarYt();
+    try { minha.itens = await buscarNoYouTube(texto); } catch (e) { minha.estado = e.message; }
+    if (ytb === minha && $('#ytb')) pintarYt();
+  };
+  /** toda música escolhida na busca entra no repertório; devolve a posição dela */
+  const porNoAlvo = async m => {
+    alvo = await repertorioAlvo(true);
+    if (!alvo.musicas.includes(m.id)) { alvo.musicas.push(m.id); await repertorios.salvar(alvo); }
+    return alvo.musicas.indexOf(m.id);
   };
   const desenhar = () => {
     const bruto = q.value.trim();
     const vid = idYouTube(bruto);
     const t = vid ? '' : semAcento(bruto);
-    const ini = $('#inicio');
+    const ini = $('#inicio'); if (!ini) return;
     ini.hidden = !!bruto; $('#lista').hidden = !bruto;
     const vs = $('#convite-vs'); if (vs) vs.hidden = !!bruto;
     const boas = $('#boas'); if (boas) boas.hidden = !!bruto || lista.length > 0;
@@ -432,20 +617,21 @@ async function telaMusicas() {
       const itens = lista.filter(m => vid ? m.youtube === vid : semAcento(m.titulo + ' ' + (m.artista || '')).includes(t));
       $('#lista').innerHTML = (itens.length ? '<li class="sec">No app</li>' : '') + itens.map(m => linhaMusica(m, btIncluir('m:' + m.id, noAlvo(m.id)))).join('');
     } else pintarInicio();
+    pintarYt();
     pintarWeb();
   };
   const pintarWeb = () => {
-    const el = $('#web');
+    const el = $('#web'); if (!el) return; // a pessoa já saiu da busca
     if (!q.value.trim()) { el.innerHTML = ''; return; }
     if (web === 'carregando') { el.innerHTML = '<p class="ajuda web-st">Procurando na internet…</p>'; return; }
     if (typeof web === 'string') { el.innerHTML = `<p class="ajuda web-st">${esc(web)}</p>`; return; }
     if (!web.length) { el.innerHTML = ''; return; }
-    el.innerHTML = `<ul class="lista"><li class="sec">${web[0].youtube ? 'Do YouTube' : 'Na internet'} <small>＋ traz para o app e põe no repertório</small></li>${web.map((x, i) => `
+    el.innerHTML = `<ul class="lista"><li class="sec">${web[0].youtube ? 'Do YouTube' : 'Letras na internet <small>sem som</small>'}</li>${web.map((x, i) => `
       <li class="item-linha"><button class="item" data-abrir-web="${i}">
         ${capaHtml(x)}
         <span class="item-txt"><b>${esc(x.titulo)}</b><small>${esc(x.artista || '')}${x.duracao ? ' · ' + formatarTempo(x.duracao) : ''}</small>
           <small>${x.lrc ? '<span class="ok">✓ letra que acompanha</span>' : x.youtube ? 'vídeo do YouTube' : 'só a letra'}</small></span>
-      </button>${btIncluir('w:' + i, false)}</li>`).join('')}</ul>`;
+      </button>${btIncluir('w:' + i, false)}</li>`).join('')}</ul>${web[0].youtube ? `<button class="bt bt-pri bt-tocar-ja" data-abrir-web="0">${ico('tocar')} Tocar agora</button>` : ''}`;
   };
   // busca na internet (link do YouTube ou texto), depois de uma pausa na digitação
   const buscarWeb = () => {
@@ -460,7 +646,7 @@ async function telaMusicas() {
         let r;
         if (vid) {
           const fx = await fichaYouTube(vid);
-          r = [{ titulo: fx.titulo, artista: fx.artista, youtube: vid, capa: fx.capa }];
+          r = [{ titulo: fx.titulo, artista: fx.artista, youtube: vid, capa: fx.capa, video: fx.video }];
         } else {
           const nomes = new Set(lista.map(m => semAcento(m.titulo + '|' + (m.artista || ''))));
           const vistos = new Set();
@@ -475,7 +661,7 @@ async function telaMusicas() {
     }, vid ? 50 : 450);
   };
   q.oninput = () => { prefs.set('busca', q.value); desenhar(); buscarWeb(); };
-  q.onkeydown = e => { if (e.key === 'Enter') q.blur(); };
+  q.onkeydown = e => { if (e.key === 'Enter') { q.blur(); procurarYt(); } };
   desenhar(); buscarWeb(); medirRep();
 
   tela.onclick = async e => {
@@ -499,17 +685,17 @@ async function telaMusicas() {
       const [tipo, k] = [inc.dataset.incluir[0], inc.dataset.incluir.slice(2)];
       try {
         let m;
-        if (tipo === 'w') {
+        if (tipo !== 'm') {
           inc.textContent = '…';
-          m = await trazerDaInternet(web[+k]);
-          lista.push(m); lista.sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt'));
-          web = web.filter((_, i) => i !== +k);
+          m = await trazerDaInternet(tipo === 'y' ? { ...ytb.itens[+k], busca: q.value.trim() } : web[+k]);
+          if (!lista.some(x => x.id === m.id)) lista.push(m); lista.sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt'));
+          if (tipo === 'w') web = web.filter((_, i) => i !== +k);
         } else m = lista.find(x => x.id === k);
         alvo = await repertorioAlvo(true);
         if (alvo.musicas.includes(m.id)) { alvo.musicas = alvo.musicas.filter(x => x !== m.id); aviso(`Tirada de “${alvo.nome}”.`); }
         else {
           alvo.musicas.push(m.id);
-          if (m.pistas.length) aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).`, 3000);
+          if (!semSom(m)) aviso(`“${m.titulo}” incluída em “${alvo.nome}” (${alvo.musicas.length}ª).`, 3000);
           else pedirAudio(m, `“${m.titulo}” entrou em “${alvo.nome}” (${alvo.musicas.length}ª)`);
         }
         await repertorios.salvar(alvo);
@@ -519,15 +705,28 @@ async function telaMusicas() {
       desenhar();
       return;
     }
-    const ab = e.target.closest('[data-abrir-web]');
+    const tp = e.target.closest('[data-tipo-yt]');
+    if (tp) { const buscou = !!ytb.q; prefs.set('tipoYt', tp.dataset.tipoYt); if (buscou) procurarYt(); else pintarYt(); return; }
+    if (e.target.closest('[data-abrir-youtube]')) { prefs.set('ytPara', { id: '', quando: Date.now() }); return; }
+    const ab = e.target.closest('[data-abrir-web], [data-abrir-yt]');
     if (ab) {
-      ab.disabled = true;
-      try { const m = await trazerDaInternet(web[+ab.dataset.abrirWeb]); location.hash = '#/m/' + encodeURIComponent(m.id); }
-      catch (err) { ab.disabled = false; aviso('Não deu para abrir: ' + err.message, 4000); }
+      ab.disabled = true; ab.classList.add('abrindo');
+      if (ab.matches('.bt')) ab.textContent = 'Abrindo…';
+      motor.acordar();
+      try {
+        const m = await trazerDaInternet(ab.dataset.abrirYt != null ? { ...ytb.itens[+ab.dataset.abrirYt], busca: q.value.trim() } : web[+ab.dataset.abrirWeb]);
+        const i = await porNoAlvo(m);
+        P.rep = { id: alvo.id, musicas: alvo.musicas.slice(), i, volta: '#/' };
+        if (!semSom(m)) P.tocarAoAbrir = m.id;
+        location.hash = '#/m/' + encodeURIComponent(m.id);
+      }
+      catch (err) { ab.disabled = false; ab.classList.remove('abrindo'); aviso('Não deu para abrir: ' + err.message, 4000); }
       return;
     }
     const b = e.target.closest('[data-acao]'); if (!b) return;
     if (b.dataset.acao === 'layout') janelaLayout();
+    else if (b.dataset.acao === 'yt-buscar') procurarYt();
+    else if (b.dataset.acao === 'yt-chave') janelaChave(() => { pintarYt(); procurarYt(); });
     else if (b.dataset.acao === 'limpar-tocadas') { limparTocadas(repDaVez().id); pintarInicio(); }
     else if (b.dataset.acao === 'novo-rep') {
       const nome = await perguntar('Nome do repertório', '', 'Criar'); if (!nome) return;
@@ -557,31 +756,62 @@ async function telaMusicas() {
   };
 }
 
-/** repertório onde o ＋ da busca inclui as músicas (o último escolhido); cria um se precisar */
+/** repertório onde entram as músicas escolhidas na busca: o que a pessoa escolheu ou “Minhas pesquisas”, criado na hora */
+const NOME_PESQUISAS = 'Minhas pesquisas';
 async function repertorioAlvo(criar) {
   let r = await repertorios.pegar(prefs.get('repAlvo', '') || '__');
-  if (!r) r = (await repertorios.todos())[0];
-  if (!r && criar) { r = { id: uid('r-'), nome: 'Meu repertório', musicas: [] }; await repertorios.salvar(r); }
+  if (!r) r = (await repertorios.todos()).find(x => x.nome === NOME_PESQUISAS);
+  if (!r && criar) { r = { id: uid('r-'), nome: NOME_PESQUISAS, musicas: [] }; await repertorios.salvar(r); }
   if (r) prefs.set('repAlvo', r.id);
   return r || null;
+}
+
+/** título de vídeo com palavras a mais (“Harpa Cristã 545 … karaokê”): só aceita a letra se a música e o cantor estiverem no título */
+async function letraPeloTitulo(x) {
+  const v = ' ' + semAcento(x.video + ' ' + x.artista).replace(/[^a-z0-9]+/g, ' ') + ' ';
+  const tem = s => { const t = semAcento(s).replace(/[^a-z0-9]+/g, ' ').trim(); return t.length > 1 && v.includes(' ' + t + ' '); };
+  const limpo = v.replace(/ (playback|karaoke|com|letra|legendado|versao|nova|oficial|hino|numero|no|n|harpa|crista|cover|ao|vivo|hd|tom|\d+)(?= )/g, '').trim();
+  for (const q of [...new Set([limpo, x.titulo, x.artista])].filter(s => s && s.length > 3)) {
+    const l = (await buscarLetras(q)).filter(y => tem(y.titulo));
+    const certa = l.find(y => y.lrc && tem(y.artista)) || l.find(y => tem(y.artista));
+    if (certa) return { ...certa, certeza: true };
+  }
+  return null;
 }
 
 /** cria no app a música achada na internet (ficha do YouTube e/ou letra da LRCLIB); reaproveita se já existir */
 async function trazerDaInternet(x) {
   const todas = await musicas.todas();
   const k = semAcento(x.titulo + '|' + (x.artista || ''));
-  const ja = todas.find(m => (x.youtube && m.youtube === x.youtube) || semAcento(m.titulo + '|' + (m.artista || '')) === k);
-  if (ja) return ja;
-  let lrc = x.lrc || '', texto = x.texto || '';
+  const ja = todas.find(m => x.youtube && m.youtube === x.youtube) || todas.find(m => semAcento(m.titulo + '|' + (m.artista || '')) === k);
+  let lrc = x.lrc || '', texto = x.texto || '', titulo = x.titulo, artista = x.artista || '';
+  // “Música - Cantor”: se a pessoa procurou pelo que ficou no lugar do cantor, está trocado
+  if (x.busca && artista && semAcento(artista).includes(semAcento(x.busca)) && !semAcento(titulo).includes(semAcento(x.busca))) { [titulo, artista] = [artista, titulo]; x = { ...x, titulo, artista }; }
+  if (ja) {
+    if (!x.youtube || ja.youtube === x.youtube) return ja;
+    if (!ja.youtube) { // a música já estava no app sem vídeo
+      ja.youtube = x.youtube; ja.capa = ja.capa || x.capa || '';
+      await musicas.salvar(ja);
+      return ja;
+    }
+    // mesma música em outro vídeo (o playback, por exemplo): entra ao lado, sem trocar a que já existe
+    titulo += /playback/i.test(x.video) ? ' (playback)' : /karaok/i.test(x.video) ? ' (karaokê)' : ' (outro vídeo)';
+    lrc = ja.lrc || ''; texto = ja.letra || '';
+  }
   if (!lrc && !texto) {
     try {
       const l = await buscarLetras(x.titulo, x.artista);
-      const melhor = l.find(y => y.lrc) || l[0];
-      if (melhor) { lrc = melhor.lrc; texto = melhor.texto; }
+      const melhor = l.find(y => y.lrc) || l[0] || (x.video ? await letraPeloTitulo(x) : null);
+      if (melhor) {
+        lrc = melhor.lrc; texto = melhor.texto;
+        // muitos playbacks vêm como “Música - Cantor”: a base de letras diz qual é qual
+        if (melhor.certeza) { titulo = melhor.titulo; artista = melhor.artista; }
+        else if (artista && semAcento(titulo).includes(semAcento(melhor.artista)) && semAcento(artista).includes(semAcento(melhor.titulo))) [titulo, artista] = [artista[0].toUpperCase() + artista.slice(1), melhor.artista];
+      }
     } catch { }
   }
   const m = {
-    id: uid('m-'), criado: Date.now(), titulo: x.titulo, artista: x.artista || '', estilo: '', tom: '', bpm: 0,
+    id: uid('m-'), criado: Date.now(), titulo, artista, estilo: '', tom: '', bpm: 0,
     youtube: x.youtube || '', capa: x.capa || '',
     lrc, letra: lrc ? lerLRC(lrc).map(l => l.txt).join('\n') : texto, cifra: '', pistas: [], ajustes: {},
   };
@@ -600,7 +830,7 @@ async function criarDemonstracao() {
 }
 
 /* ---------------- Player ---------------- */
-const abasDoPlayer = () => (layoutAtual() === 'vitrine' ? ['capa', 'letra', 'cifra', 'video'] : ['letra', 'cifra', 'video']);
+const abasDoPlayer = m => (tocaYouTube(m) ? ['letra', 'cifra'] : layoutAtual() === 'vitrine' ? ['capa', 'letra', 'cifra', 'video'] : ['letra', 'cifra', 'video']);
 const NOME_ABA = { capa: 'Capa', letra: 'Letra', cifra: 'Cifra', video: 'Vídeo' };
 
 function lembrarAberta(id) { prefs.set('ultimas', [id, ...prefs.get('ultimas', []).filter(x => x !== id)].slice(0, 12)); }
@@ -611,7 +841,8 @@ async function telaPlayer(id) {
   document.body.dataset.tela = 'player';
   lembrarAberta(id);
   if (P.rep) { const i = P.rep.musicas.indexOf(id); if (i < 0) P.rep = null; else P.rep.i = i; }
-  const abas = abasDoPlayer();
+  const abas = abasDoPlayer(m);
+  P.aba = prefs.get('aba', 'letra');
   if (!abas.includes(P.aba)) P.aba = 'letra';
   const volta = P.rep ? P.rep.volta || '#/r/' + encodeURIComponent(P.rep.id) : '#/';
   tela.innerHTML = `<div class="player" data-aba="${P.aba}">
@@ -624,10 +855,11 @@ async function telaPlayer(id) {
       <button class="bt-ic" data-acao="menu" aria-label="Mais opções">⋯</button>
     </header>
     <div class="faixa" id="faixa"></div>
+    <div class="yt" id="yt" hidden></div>
     <div class="p-abas" role="tablist">
       ${abas.map(a => `<button role="tab" data-aba-p="${a}" class="${P.aba === a ? 'on' : ''}">${NOME_ABA[a]}</button>`).join('')}
     </div>
-    <section class="p-corpo" id="corpo"><div class="vazio" id="carregando">Abrindo as pistas…</div></section>
+    <section class="p-corpo" id="corpo"><div class="vazio" id="carregando">${tocaYouTube(m) ? 'Abrindo…' : 'Abrindo as pistas…'}</div></section>
     <div class="dock" id="dock"></div>
   </div>`;
   try { if (await abrirNoMotor(m) === false) return; }
@@ -640,8 +872,8 @@ async function telaPlayer(id) {
   tela.oninput = inputPlayer;
   const tecla = e => teclasPlayer(e);
   document.addEventListener('keydown', tecla);
-  saindo = () => { document.removeEventListener('keydown', tecla); if (P.sync) P.sync = null; };
-  if (P.tocarAoAbrir === id && m.pistas.length && !motor.estado.tocando) tocarPausar();
+  saindo = () => { document.removeEventListener('keydown', tecla); if (P.sync) P.sync = null; largarVideo(); };
+  if (P.tocarAoAbrir === id && !semSom(m) && !motor.estado.tocando) tocarPausar();
   P.tocarAoAbrir = null;
 }
 
@@ -656,7 +888,7 @@ function desenharCorpo() {
       ${P.linhas.length ? '<p class="v-linha" data-linha-atual></p>' : ''}</div>`;
   } else if (P.aba === 'letra') {
     if (P.linhas.length) {
-      c.innerHTML = `<ol class="letra-sync" style="--fs:${P.aj.fonte}">${P.linhas.map((l, i) => `<li data-i="${i}">${esc(l.txt) || '<span class="pausa">♪</span>'}</li>`).join('')}</ol>`;
+      c.innerHTML = acertarHtml(m) + `<ol class="letra-sync" style="--fs:${P.aj.fonte}">${P.linhas.map((l, i) => `<li data-i="${i}">${esc(l.txt) || '<span class="pausa">♪</span>'}</li>`).join('')}</ol>`;
     } else if (m.letra) {
       c.innerHTML = `<div class="letra-livre" style="--fs:${P.aj.fonte}">${esc(m.letra).replace(/\n/g, '<br>')}</div>
         <div class="dica">A letra ainda não acompanha a música. <button class="link" data-acao="sincronizar">Sincronizar agora</button></div>`;
@@ -665,9 +897,10 @@ function desenharCorpo() {
     }
   } else if (P.aba === 'cifra') {
     if (m.cifra) {
-      const acs = acordesDaCifra(m.cifra, P.aj.semis, m.tom);
+      const semis = tocaYouTube(m) ? P.aj.semisCifra : P.aj.semis;
+      const acs = acordesDaCifra(m.cifra, semis, m.tom);
       c.innerHTML = `<div class="faixa-ac">${acs.map(a => `<span>${esc(a)}</span>`).join('')}</div>
-        <div class="cifra cifra-auto" style="--fs:${P.aj.fonte}">${cifraHtml(m.cifra, P.aj.semis, m.tom)}</div>`;
+        <div class="cifra cifra-auto" style="--fs:${P.aj.fonte}">${cifraHtml(m.cifra, semis, m.tom)}</div>`;
     } else {
       c.innerHTML = `<div class="vazio"><p>Esta música ainda não tem cifra.</p><p class="sub">Copie a cifra de onde quiser (acordes na linha de cima) e cole em Editar.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar cifra</a></div>`;
     }
@@ -679,6 +912,20 @@ function desenharCorpo() {
   }
   atualizarLetra();
 }
+
+/* ---- letra no tempo do vídeo: a gravação da letra pode ter uma introdução diferente ---- */
+const primeiraLinha = () => P.linhas.find(l => l.txt.trim());
+function acertarHtml(m) {
+  const l = primeiraLinha();
+  if (!tocaYouTube(m) || P.aj.acertada || !l || $('.palco')) return '';
+  return `<div class="acertar"><span>Quando cantarem <b>“${esc(l.txt)}”</b>, toque em <b>Agora</b>: a letra entra no tempo do vídeo.</span><button class="bt bt-pri bt-peq" data-acao="letra-agora">Agora</button><button class="bt-ic" data-acao="letra-certa" aria-label="A letra já está certa">✕</button></div>`;
+}
+function mudarAtraso(d) {
+  P.aj.atraso = Math.round((P.aj.atraso + d) * 100) / 100;
+  P.linhaAtual = -2; salvarAjustes(); atualizarLetra();
+}
+/** + quer dizer letra mais tarde */
+const atrasoTxt = () => { const v = -P.aj.atraso; return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2).replace(/0$/, '').replace('.', ',')}s`; };
 
 /* ---- partes da música (Intro, Verso, Refrão…), marcadas pela pessoa ---- */
 const NOMES_PARTES = ['Intro', 'Verso', 'Pré-refrão', 'Refrão', 'Ponte', 'Solo', 'Final'];
@@ -738,10 +985,11 @@ function desenharDock() {
       : `<div class="rep-nav"><button class="bt" data-acao="rep" data-d="-1" ${P.rep.i ? '' : 'disabled'}>‹ Anterior</button><span>${P.rep.i + 1} de ${P.rep.musicas.length}</span><button class="bt" data-acao="rep" data-d="1" ${ultima ? 'disabled' : ''}>Próxima ›</button></div>`;
     if (lay === 'roteiro' && !ultima) musicas.pegar(P.rep.musicas[P.rep.i + 1]).then(n => { const el = $('#seguinte'); if (el && n) el.textContent = n.titulo; }).catch(() => { });
   }
+  if (tocaYouTube(m)) { d.innerHTML = dockVideo(m) + navRep; atualizarTransporte(); return; }
   if (!(m.pistas || []).length) {
     d.innerHTML = `<div class="sem-audio">
-        <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}${m.youtube ? ' e o vídeo de referência está na aba Vídeo' : ''}. Para a banda tocar, ponha as pistas (VS) ou um MP3 para a IA separar.</p>
-        <div class="linha-bts"><label class="bt bt-pri bt-arq">＋ Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-audio-dock></label><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Mais opções</a></div>
+        <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}. Toque pelo YouTube, sem baixar nada, ou escolha um arquivo (VS ou MP3) para mudar o tom e tirar instrumentos.</p>
+        <div class="linha-bts"><button class="bt bt-pri" data-acao="yt-trocar">${ico('tocar')} Tocar pelo YouTube</button><label class="bt bt-arq">＋ Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-audio-dock></label><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Mais opções</a></div>
       </div>${navRep}`;
     $('[data-audio-dock]', d).onchange = e => levarParaBiblioteca(m, e.target.files);
     return;
@@ -768,6 +1016,31 @@ function desenharDock() {
   const mixer = `<div class="mixer" id="mixer">${mixerHtml()}</div>`;
   d.innerHTML = notaFila + (lay === 'estudio' ? mixer + controles : tempo + controles + mixer) + navRep;
   atualizarTransporte();
+}
+
+/** controles da música que toca pelo YouTube: o tom só muda na cifra */
+function dockVideo(m) {
+  const aj = P.aj, tom = tomAtual(), naCifra = P.aba === 'cifra' && m.cifra;
+  const lado = naCifra ? `<button class="bt-red" data-acao="tom" data-d="-1" aria-label="Baixar meio tom na cifra">−</button>
+        <div class="tom-vis"><small>Cifra</small><b>${tom ? esc(tom) : (aj.semisCifra > 0 ? '+' : '') + aj.semisCifra}</b><small>${tom && aj.semisCifra ? `${aj.semisCifra > 0 ? '+' : ''}${aj.semisCifra / 2} tom` : '&nbsp;'}</small></div>
+        <button class="bt-red" data-acao="tom" data-d="1" aria-label="Subir meio tom na cifra">+</button>`
+    : P.linhas.length ? `<button class="bt-red" data-acao="atraso" data-d="0.5" aria-label="Letra meio segundo mais cedo">−</button>
+        <div class="tom-vis"><small>Letra</small><b class="atraso-vis">${atrasoTxt()}</b><small>${aj.atraso ? (aj.atraso > 0 ? 'mais cedo' : 'mais tarde') : '&nbsp;'}</small></div>
+        <button class="bt-red" data-acao="atraso" data-d="-0.5" aria-label="Letra meio segundo mais tarde">+</button>` : '';
+  return `<div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
+    <div class="controles ctl-video">
+      <div class="ctl-tom">${lado}</div>
+      <div class="ctl-play">
+        <button class="bt-red bt-10" data-acao="voltar" aria-label="Voltar 10 segundos">↺</button>
+        <button class="bt-play" data-acao="tocar" aria-label="Tocar"></button>
+        <button class="bt-red bt-10" data-acao="avancar" aria-label="Avançar 10 segundos">↻</button>
+      </div>
+      <div class="ctl-vel">
+        <button class="bt-red" data-acao="vel" data-d="-1" aria-label="Mais devagar">−</button>
+        <div class="tom-vis"><small>Veloc.</small><b>${Math.round(aj.tempo * 100)}%</b><small>&nbsp;</small></div>
+        <button class="bt-red" data-acao="vel" data-d="1" aria-label="Mais rápido">+</button>
+      </div>
+    </div>`;
 }
 
 function mixerHtml() {
@@ -812,7 +1085,7 @@ function repintarOnda() {
 
 async function cliquePlayer(e) {
   const ab = e.target.closest('[data-aba-p]');
-  if (ab) { P.aba = ab.dataset.abaP; prefs.set('aba', P.aba); $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b === ab)); desenharCorpo(); return; }
+  if (ab) { P.aba = ab.dataset.abaP; prefs.set('aba', P.aba); $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b === ab)); desenharCorpo(); if (tocaYouTube(P.musica)) desenharDock(); return; }
   const pt = e.target.closest('button[data-parte]');
   if (pt) { motor.ir(partesDe(P.musica)[+pt.dataset.parte].t); P.linhaAtual = -2; return; }
   const li = e.target.closest('.letra-sync li');
@@ -824,11 +1097,31 @@ async function cliquePlayer(e) {
     case 'voltar': motor.ir(Math.max(0, motor.estado.pos - 10)); break;
     case 'avancar': motor.ir(Math.min(motor.estado.dur - 0.5, motor.estado.pos + 10)); break;
     case 'tom':
+      if (tocaYouTube(m)) {
+        aj.semisCifra = Math.max(-8, Math.min(8, aj.semisCifra + +b.dataset.d));
+        salvarAjustes(); desenharDock(); if (P.aba === 'cifra') desenharCorpo();
+        break;
+      }
       aj.semis = Math.max(-8, Math.min(8, aj.semis + +b.dataset.d));
       motor.parametros({ semis: aj.semis }); salvarAjustes(); desenharDock();
       if (P.aba === 'cifra') desenharCorpo();
       break;
+    case 'atraso': mudarAtraso(+b.dataset.d); desenharDock(); break;
+    case 'letra-agora': {
+      if (!motor.estado.tocando) { aviso('Toque a música primeiro.'); break; }
+      aj.acertada = true;
+      mudarAtraso(primeiraLinha().t - motor.estado.pos - aj.atraso);
+      desenharCorpo(); desenharDock(); aviso('Letra no tempo do vídeo.');
+      break;
+    }
+    case 'letra-certa': aj.acertada = true; salvarAjustes(); desenharCorpo(); break;
+    case 'yt-trocar': janelaVideo(m); break;
     case 'vel':
+      if (tocaYouTube(m)) {
+        aj.tempo = VELOCIDADES[Math.max(0, Math.min(VELOCIDADES.length - 1, VELOCIDADES.indexOf(aj.tempo) + +b.dataset.d))];
+        motor.parametros({ tempo: aj.tempo }); salvarAjustes(); desenharDock();
+        break;
+      }
       aj.tempo = Math.round(Math.max(0.5, Math.min(1.5, aj.tempo + 0.05 * +b.dataset.d)) * 100) / 100;
       motor.parametros({ tempo: aj.tempo }); salvarAjustes(); desenharDock();
       break;
@@ -883,10 +1176,12 @@ function menuMusica() {
     <div class="menu">
       <a class="mi" href="#/editar/${encodeURIComponent(m.id)}" data-fechar>✎ Editar música, letra e cifra</a>
       <div class="mi mi-linha">Tamanho do texto <span><button class="bt-red" data-f="-1">A−</button><button class="bt-red" data-f="1">A+</button></span></div>
-      ${P.linhas.length ? `<div class="mi mi-linha">Letra <span><button class="bt-red" data-a="-1" title="Letra mais cedo">−¼s</button><b id="atr">${aj.atraso > 0 ? '+' : ''}${aj.atraso.toFixed(2)}s</b><button class="bt-red" data-a="1" title="Letra mais tarde">+¼s</button></span></div>
+      ${P.linhas.length ? `<div class="mi mi-linha">Letra <span><button class="bt-red" data-a="1" title="Letra mais cedo">−¼s</button><b id="atr">${atrasoTxt()}</b><button class="bt-red" data-a="-1" title="Letra mais tarde">+¼s</button></span></div>
+      ${tocaYouTube(m) ? '<button class="mi" data-acao2="acertar">◎ Acertar a letra com o vídeo</button>' : ''}
       <button class="mi" data-acao2="ressync">⟲ Sincronizar a letra de novo</button>` : ''}
+      ${tocaYouTube(m) ? '<button class="mi" data-acao2="video">▶ Pôr outro vídeo (playback, karaokê…)</button><button class="mi" data-acao2="audio">＋ Pôr um arquivo de áudio (muda o tom e tira instrumentos)</button>' : semSom(m) ? '<button class="mi" data-acao2="video">▶ Tocar pelo YouTube</button>' : ''}
       ${m.pistas.length ? '<button class="mi" data-acao2="partes">⚑ Partes da música (intro, refrão…)</button>' : ''}
-      <button class="mi" data-acao2="zerar">↺ Voltar tom, velocidade e mixer ao normal</button>
+      <button class="mi" data-acao2="zerar">↺ Voltar ${tocaYouTube(m) ? 'o tom da cifra e a velocidade' : 'tom, velocidade e mixer'} ao normal</button>
       <button class="mi" data-acao2="addrep">☰ Pôr num repertório</button>
       <button class="mi" data-acao2="exportar">⇪ Exportar música (para outro aparelho)</button>
       <button class="mi mi-perigo" data-acao2="apagar">🗑 Apagar música</button>
@@ -897,20 +1192,27 @@ function menuMusica() {
     const f = e.target.closest('[data-f]');
     if (f) { aj.fonte = Math.max(0.7, Math.min(2, Math.round((aj.fonte + 0.1 * +f.dataset.f) * 10) / 10)); salvarAjustes(); desenharCorpo(); return; }
     const a = e.target.closest('[data-a]');
-    if (a) { aj.atraso = Math.round((aj.atraso + 0.25 * +a.dataset.a) * 100) / 100; $('#atr').textContent = `${aj.atraso > 0 ? '+' : ''}${aj.atraso.toFixed(2)}s`; P.linhaAtual = -2; salvarAjustes(); atualizarLetra(); return; }
+    if (a) { mudarAtraso(0.25 * +a.dataset.a); $('#atr').textContent = atrasoTxt(); if (tocaYouTube(m)) desenharDock(); return; }
     const b = e.target.closest('[data-acao2]'); if (!b) return;
     const acao = b.dataset.acao2;
     j.fechar();
     if (acao === 'zerar') {
-      P.aj = Object.assign(ajPadrao(), { fonte: aj.fonte, atraso: aj.atraso, vol: { ...(m.volBase || {}) } });
+      P.aj = Object.assign(ajPadrao(), { fonte: aj.fonte, atraso: aj.atraso, acertada: aj.acertada, vol: { ...(m.volBase || {}) } });
       motor.parametros({ semis: 0, tempo: 1 }); motor.mixer(m.pistas, P.aj); salvarAjustes(); desenharDock(); desenharCorpo();
-    } else if (acao === 'ressync') iniciarSync();
+    } else if (acao === 'acertar') {
+      aj.acertada = false; P.aba = 'letra';
+      $$('[data-aba-p]').forEach(x => x.classList.toggle('on', x.dataset.abaP === 'letra'));
+      salvarAjustes(); desenharCorpo(); desenharDock();
+    } else if (acao === 'video') janelaVideo(m);
+    else if (acao === 'audio') pedirAudio(m, `Áudio de “${m.titulo}”`, false);
+    else if (acao === 'ressync') iniciarSync();
     else if (acao === 'partes') janelaPartes();
     else if (acao === 'addrep') escolherRepertorio(m.id);
     else if (acao === 'exportar') exportarMusicas([m.id], `${m.titulo}`);
     else if (acao === 'apagar') {
       if (await confirmar(`Apagar “${m.titulo}” e as pistas guardadas no aparelho?`, 'Apagar')) {
-        motor.pausar(); P.musica = null;
+        clearTimeout(salvarAjT); salvarAjT = 0;
+        motor.pausar(); fecharYouTube(); P.musica = null;
         await musicas.apagar(m.id); aviso('Música apagada.'); location.hash = '#/';
       }
     }
@@ -958,7 +1260,7 @@ async function salvarSync() {
   const s = P.sync, m = P.musica;
   m.lrc = escreverLRC(s.linhas.map((txt, k) => ({ t: s.marcas[k], txt })));
   if (!m.letra) m.letra = s.linhas.join('\n');
-  P.linhas = lerLRC(m.lrc); P.sync = null; P.aj.atraso = 0;
+  P.linhas = lerLRC(m.lrc); P.sync = null; P.aj.atraso = 0; P.aj.acertada = true;
   m.ajustes = P.aj;
   await musicas.salvar(m);
   motor.pausar();
@@ -981,7 +1283,7 @@ async function telaForm(id) {
       <fieldset>
         <legend>Link do YouTube <small>(opcional)</small></legend>
         <div class="linha-in"><input class="campo" name="yt" placeholder="https://youtu.be/…" value="${f.youtube ? 'https://youtu.be/' + esc(f.youtube) : ''}"><button type="button" class="bt" data-acao="yt">Buscar</button></div>
-        <p class="ajuda">Preenche título e cantor e procura a letra sincronizada. O áudio do YouTube não é baixado: a banda toca os arquivos que você escolher abaixo.</p>
+        <p class="ajuda">Preenche título e cantor e procura a letra sincronizada. Sem arquivo de áudio, a música toca pelo próprio YouTube, com a letra e a cifra acompanhando. Para mudar o tom ou tirar instrumentos, escolha os arquivos abaixo.</p>
         <div id="ytficha"></div>
       </fieldset>
       <fieldset>
@@ -1168,14 +1470,16 @@ function levarParaBiblioteca(m, files) {
   paraBiblioteca = { itens: [...files].map(file => ({ file, caminho: file.name })), paraId: m.id, voltar: location.hash || '#/' };
   if (location.hash === '#/biblioteca') rotear(); else location.hash = '#/biblioteca';
 }
-function pedirAudio(m, titulo) {
-  const j = janela(`<h3>✓ ${esc(titulo)}</h3>
-    <p class="j-txt">Agora o áudio, para guardar no aparelho: um MP3 (a IA separa voz, bateria, baixo e harmonia), as pistas do VS ou o ZIP.</p>
+function pedirAudio(m, titulo, chegou = true) {
+  const j = janela(`<h3>${chegou ? '✓ ' : ''}${esc(titulo)}</h3>
+    <p class="j-txt">${chegou ? 'Toque pelo YouTube, sem baixar nada, ou escolha o áudio' : 'Escolha o áudio'} para guardar no aparelho: um MP3 (a IA separa voz, bateria, baixo e harmonia), as pistas do VS ou o ZIP.</p>
     <div class="j-bts j-bts-col">
-      <label class="bt bt-pri bt-arq">Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-pedir></label>
-      <button class="bt" data-fechar>Depois</button>
+      ${chegou ? `<button class="bt bt-pri" data-yt>${ico('tocar')} Tocar pelo YouTube</button>` : ''}
+      <label class="bt${chegou ? '' : ' bt-pri'} bt-arq">Escolher o áudio<input type="file" multiple accept="${ACEITA}" data-pedir></label>
+      <button class="bt" data-fechar>${chegou ? 'Depois' : 'Cancelar'}</button>
     </div>
-    <p class="ajuda">${m.letra || m.lrc ? (m.youtube ? 'A letra e o vídeo já estão' : 'A letra já está') : (m.youtube ? 'O vídeo já está' : 'A música já está')} no app. Se deixar para depois, ela fica marcada na Biblioteca.</p>`);
+    ${chegou ? `<p class="ajuda">${m.letra || m.lrc ? 'A letra já está' : 'A música já está'} no app. Se deixar para depois, ela fica marcada na Biblioteca.</p>` : ''}`);
+  const yt = j.el.querySelector('[data-yt]'); if (yt) yt.onclick = () => { j.fechar(); janelaVideo(m); };
   j.el.querySelector('[data-pedir]').onchange = e => { const f = e.target.files; j.fechar(); levarParaBiblioteca(m, f); };
 }
 
@@ -1316,6 +1620,7 @@ async function musicaDoNome(nome) {
 }
 
 function descreverAudio(m) {
+  if (tocaYouTube(m)) return 'toca pelo YouTube';
   if (!m.pistas.length) return '<span class="sem">sem áudio</span>';
   if (ehMidi(m)) return 'MIDI · prepara ao abrir';
   if (m.origem === 'midi') return `MIDI · ${m.pistas.length} instrumentos`;
@@ -1358,7 +1663,9 @@ async function telaBiblioteca() {
   const desenharListas = async () => {
     const box = $('#bib-listas'); if (!box) return;
     const todas = (await musicas.todas()).sort((a, b) => a.titulo.localeCompare(b.titulo));
-    const sem = todas.filter(m => !m.pistas.length);
+    const sem = todas.filter(semSom);
+    const doYt = todas.filter(tocaYouTube);
+    const porAudio = m => linha(m, `<label class="bt-incluir bt-arq" title="Escolher o áudio desta música"><input type="file" multiple accept="${ACEITA}" data-bib="para" data-id="${esc(m.id)}">＋</label>`);
     const fila = todas.filter(m => m.fila);
     const midis = todas.filter(ehMidi);
     const com = todas.filter(m => m.pistas.length && !m.fila && !ehMidi(m));
@@ -1370,8 +1677,11 @@ async function telaBiblioteca() {
           : FILA.atual === m.id ? '' : `<button class="bt-ic" data-acao="inteira" data-id="${esc(m.id)}" aria-label="Tirar da fila e deixar inteira">✕</button>`)).join('')}</ul>
         ${!FILA.rodando && esperando ? `<div class="linha-bts"><button class="bt bt-pri" data-acao="rodar-fila">Separar agora (${esperando})</button></div><p class="ajuda">Enquanto esperam, as músicas já tocam inteiras, com tom, velocidade e letra.</p>` : ''}` : ''}
       <h2 class="sec-tit">Esperando áudio <small>${sem.length}</small></h2>
-      <ul class="lista">${sem.map(m => linha(m, `<label class="bt-incluir bt-arq" title="Escolher o áudio desta música"><input type="file" multiple accept="${ACEITA}" data-bib="para" data-id="${esc(m.id)}">＋</label>`)).join('')
+      <ul class="lista">${sem.map(porAudio).join('')
         || '<li class="vazio-li">Nenhuma música esperando áudio.</li>'}</ul>
+      ${doYt.length ? `<h2 class="sec-tit">Tocam pelo YouTube <small>${doYt.length}</small></h2>
+        <p class="ajuda">Precisam de internet. Com um arquivo de áudio (＋), a música também toca sem internet, muda de tom e tira instrumentos.</p>
+        <ul class="lista">${doYt.map(porAudio).join('')}</ul>` : ''}
       ${midis.length ? `<h2 class="sec-tit">MIDIs para preparar <small>${midis.length}</small></h2>
         <p class="ajuda">Cada MIDI é preparado na primeira vez que abre. Prepare antes se for tocar ao vivo; cada música pronta ocupa uns 10 a 20 MB.</p>
         <div class="linha-bts"><button class="bt bt-pri" data-acao="preparar-midis">Preparar todos (${midis.length})</button></div>
@@ -1604,12 +1914,12 @@ async function telaRepertorio(id) {
         <a class="bt bt-pri ${r.musicas.length ? '' : 'off'}" href="#/palco/${encodeURIComponent(r.id)}">▲ Modo palco</a>
         <button class="bt" data-acao="add">＋ Músicas</button>
       </div>
-      ${(n => n ? `<a class="faixa-aviso" href="#/biblioteca"><b>${n} ${n === 1 ? 'música sem áudio' : 'músicas sem áudio'}</b><span>Pôr os áudios na Biblioteca ›</span></a>` : '')(r.musicas.filter(x => !por[x].pistas.length).length)}
+      ${(n => n ? `<a class="faixa-aviso" href="#/biblioteca"><b>${n} ${n === 1 ? 'música sem áudio' : 'músicas sem áudio'}</b><span>Pôr os áudios na Biblioteca ›</span></a>` : '')(r.musicas.filter(x => semSom(por[x])).length)}
       ${(n => n ? `<button class="faixa-aviso faixa-midi" data-acao="preparar-midis"><b>${n} ${n === 1 ? 'MIDI abre' : 'MIDIs abrem'} devagar na primeira vez</b><span>Preparar agora ›</span></button>` : '')(r.musicas.filter(x => ehMidi(por[x])).length)}
       <ol class="lista lista-rep">${r.musicas.map((mid, i) => {
         const m = por[mid];
-        const t = m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom;
-        return `<li class="item" data-i="${i}"><span class="num">${i + 1}</span><a class="item-txt" href="#/m/${encodeURIComponent(m.id)}" data-tocar="${i}"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.pistas.length ? '' : ' · <span class="sem">sem áudio</span>'}</small></a>
+        const t = m.tom && semisDe(m) ? transporTom(m.tom, semisDe(m)) : m.tom;
+        return `<li class="item" data-i="${i}"><span class="num">${i + 1}</span><a class="item-txt" href="#/m/${encodeURIComponent(m.id)}" data-tocar="${i}"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${semSom(m) ? ' · <span class="sem">sem áudio</span>' : tocaYouTube(m) ? ' · YouTube' : ''}</small></a>
           ${t ? `<em class="tom">${esc(t)}</em>` : ''}
           <span class="ordem"><button class="bt-ic" data-mover="-1" aria-label="Subir">▲</button><button class="bt-ic" data-mover="1" aria-label="Descer">▼</button><button class="bt-ic" data-tirar aria-label="Tirar">✕</button></span></li>`;
       }).join('') || '<li class="vazio-li">Toque em “＋ Músicas” para montar a sequência.</li>'}</ol>`;
@@ -1705,6 +2015,7 @@ async function telaPalco(id) {
       <button class="bt-ic" data-acao="tela-cheia" aria-label="Tela cheia">⛶</button>
     </header>
     <div class="faixa" id="faixa"></div>
+    <div class="yt" id="yt" hidden></div>
     <section class="pl-corpo" id="corpo"></section>
     <footer class="pl-pe">
       <div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
@@ -1716,6 +2027,7 @@ async function telaPalco(id) {
       <div class="pl-prox" id="plprox"></div>
     </footer></div>`;
   if (P.aba !== 'cifra') P.aba = 'letra';
+  const autoTocar = P.tocarAoAbrir; P.tocarAoAbrir = null;
   tela.onclick = async e => {
     const b = e.target.closest('[data-acao]');
     if (b && b.dataset.acao === 'tela-cheia') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => { }); return; }
@@ -1726,15 +2038,15 @@ async function telaPalco(id) {
   const tecla = e => teclasPlayer(e);
   document.addEventListener('keydown', tecla);
   manterTelaAcesa(true);
-  saindo = () => { document.removeEventListener('keydown', tecla); manterTelaAcesa(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); };
-  await carregarNoPalco(false);
+  saindo = () => { document.removeEventListener('keydown', tecla); largarVideo(); manterTelaAcesa(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); };
+  await carregarNoPalco(!!autoTocar && autoTocar === P.rep.musicas[P.rep.i]);
 }
 
 function pintarPalco() {
   const m = P.musica, r = P.rep; if (!m || !r) return;
   const tom = tomAtual();
   $('#pltit').innerHTML = `<small>${r.i + 1} / ${r.musicas.length}</small><b>${esc(m.titulo)}</b>
-    <span class="pl-info">${tom ? `<em class="tom">${esc(tom)}</em>` : ''}${P.aj.tempo !== 1 ? `<em>${Math.round(P.aj.tempo * 100)}%</em>` : ''}${m.pistas.length ? '' : '<em class="sem">sem áudio</em>'}<button class="chip" data-acao="aba">${P.aba === 'letra' ? 'Ver cifra' : 'Ver letra'}</button></span>`;
+    <span class="pl-info">${tom ? `<em class="tom">${esc(tom)}</em>` : ''}${P.aj.tempo !== 1 ? `<em>${Math.round(P.aj.tempo * 100)}%</em>` : ''}${semSom(m) ? '<em class="sem">sem áudio</em>' : ''}<button class="chip" data-acao="aba">${P.aba === 'letra' ? 'Ver cifra' : 'Ver letra'}</button></span>`;
   musicas.pegar(r.musicas[r.i + 1] || '').then(n => { $('#plprox').innerHTML = n ? `Próxima: <b>${esc(n.titulo)}</b>` : 'Última música'; }).catch(() => { $('#plprox').textContent = 'Última música'; });
 }
 
@@ -1818,6 +2130,10 @@ async function telaAjustes() {
         <label class="sw"><span>Seguir o repertório sozinho<small>Ao terminar, começa a próxima música.</small></span><input type="checkbox" data-pref="seguir" ${prefs.get('seguir', false) ? 'checked' : ''}></label>
         <label class="sw"><span>Rolar a cifra com a música</span><input type="checkbox" data-pref="rolarCifra" ${prefs.get('rolarCifra', true) ? 'checked' : ''}></label>
       </section>
+      <section><h2>Busca do YouTube</h2>
+        <p>${chaveYouTube.get() ? '✓ Os resultados aparecem dentro do Palco.' : 'Hoje a busca abre o YouTube, e você volta com o link.'}</p>
+        <button class="bt" data-acao="yt-chave">${chaveYouTube.get() ? 'Trocar ou tirar a chave' : 'Ver os resultados dentro do Palco'}</button>
+      </section>
       <section><h2>Separação por IA</h2>
         <p class="ajuda">Modelo aberto HT-Demucs (Meta, licença MIT), exportado para ONNX. Roda no aparelho com o ONNX Runtime Web; usa a placa de vídeo (WebGPU) quando o navegador permite.</p>
         <p>${temModelo ? '✓ Modelo guardado no aparelho (166 MB).' : 'O modelo ainda não foi baixado.'}</p>
@@ -1834,7 +2150,7 @@ async function telaAjustes() {
       </section>
       <section><h2>Sobre</h2>
         <p>Versão ${VERSAO_APP}</p>
-        <p class="ajuda">Palco toca as pistas guardadas no seu aparelho; nada é enviado para servidores. Letras da LRCLIB (lrclib.net), base aberta. O link do YouTube serve só para a ficha da música e o vídeo de referência, tocado pelo player oficial do YouTube. Use apenas áudios que você tem o direito de usar.</p>
+        <p class="ajuda">Palco toca as pistas guardadas no seu aparelho; nada é enviado para servidores. Letras da LRCLIB (lrclib.net), base aberta. As músicas com link do YouTube e sem arquivo tocam pelo player oficial do YouTube, que segue os termos e a política de privacidade do Google. Use apenas áudios que você tem o direito de usar.</p>
         <p class="ajuda">MIDI: sintetizador SpessaSynth (licença Apache 2.0) e sons FluidR3 Mono, de Frank Wen e Michael Cowgill (licença MIT).</p>
         <p class="ajuda">Atalhos: espaço toca/pausa, ← → 5 segundos, + − muda o tom, PageUp/PageDown troca de música no repertório (pedal de virar página).</p>
       </section>
@@ -1862,7 +2178,8 @@ async function telaAjustes() {
       return;
     }
     const b = e.target.closest('[data-acao]'); if (!b) return;
-    if (b.dataset.acao === 'exportar-tudo') { const l = await musicas.todas(); if (!l.length) { aviso('Nenhuma música para exportar.'); return; } exportarMusicas(l.map(m => m.id), 'Palco backup'); }
+    if (b.dataset.acao === 'yt-chave') janelaChave(telaAjustes);
+    else if (b.dataset.acao === 'exportar-tudo') { const l = await musicas.todas(); if (!l.length) { aviso('Nenhuma música para exportar.'); return; } exportarMusicas(l.map(m => m.id), 'Palco backup'); }
     else if (b.dataset.acao === 'baixar-modelo') {
       b.disabled = true;
       const { baixarModelo } = await import('./separar.js');
@@ -1902,4 +2219,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     });
   }).catch(() => { });
 }
-rotear();
+/* link compartilhado do app do YouTube para o Palco (Android, com o app instalado) */
+async function receberCompartilhado() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('texto') && !q.has('link')) return;
+  history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+  const vid = [q.get('link'), q.get('texto'), q.get('nome')].map(s => idYouTube(String(s || '').match(/https?:\/\/\S+/)?.[0])).find(Boolean);
+  if (!vid) { aviso('Não achei um link do YouTube no que foi compartilhado.', 4000); return; }
+  const para = prefs.get('ytPara', null);
+  prefs.set('ytPara', null);
+  const certa = para && Date.now() - para.quando < 20 * 60000 && await guardarVideo(para.id, vid);
+  if (!certa) prefs.set('busca', 'https://youtu.be/' + vid);
+  history.replaceState(null, '', location.pathname + (certa ? '#/m/' + encodeURIComponent(para.id) : '#/'));
+}
+receberCompartilhado().catch(() => { }).then(rotear);

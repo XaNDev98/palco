@@ -8,6 +8,7 @@
   "display": "standalone",
   "background_color": "#0c0d12",
   "theme_color": "#0c0d12",
+  "share_target": { "action": "./", "method": "GET", "params": { "title": "nome", "text": "texto", "url": "link" } },
   "categories": ["music", "entertainment"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

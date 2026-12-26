@@ -159,6 +159,12 @@ export function escreverLRC(linhas) {
 export const temSync = lrc => lerLRC(lrc).length > 1;
 
 /* ---------------- YouTube ---------------- */
+/** sem pistas guardadas, a música com vídeo toca pelo player do YouTube */
+export const tocaYouTube = m => !!(m && m.youtube && !(m.pistas || []).length);
+export const semSom = m => !(m.pistas || []).length && !m.youtube;
+/** meios-tons em uso: no YouTube só a cifra muda, o som não */
+export const semisDe = m => (m.ajustes && (tocaYouTube(m) ? m.ajustes.semisCifra : m.ajustes.semis)) || 0;
+export const buscaYouTube = (m, extra = '') => 'https://www.youtube.com/results?search_query=' + encodeURIComponent([m.titulo, m.artista, extra].filter(Boolean).join(' '));
 export function idYouTube(url) {
   const s = String(url || '').trim();
   const m = s.match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/|v\/))([\w-]{11})/);
@@ -176,9 +182,12 @@ export async function fichaYouTube(id) {
 
 export function separarTitulo(titulo, canal = '') {
   let t = String(titulo || '')
-    .replace(/\s*[([](?:official|oficial|clipe|clip|video|vídeo|lyric|letra|audio|áudio|ao vivo|live|hd|4k|remaster|visualizer|playback)[^)\]]*[)\]]/gi, '')
+    .replace(/\s*[([]\s*(?:official|oficial|clipe|clip|video|vídeo|lyric|letra|audio|áudio|ao vivo|live|hd|4k|remaster|visualizer|playback|karaok|instrumental|legendad|com letra|cover)[^)\]]*[)\]]/gi, '')
     .replace(/\s*\|.*$/, '')
+    .replace(/\s+(?:-|–|—)?\s*(?:playback|karaok[eê]|instrumental)\b.*$/i, '')
     .replace(/\s+(?:-|–|—)\s+(?:clipe|vídeo|video) oficial.*$/i, '')
+    .replace(/^(?:playback|karaok[eê]|instrumental)\s*[-–—:]\s*/i, '')
+    .replace(/^\d{1,3}\s*[-–—.]\s+(?=\S)/, '').replace(/\s*[-–—]\s*$/, '')
     .replace(/\s{2,}/g, ' ').trim();
   let artista = '', musica = t;
   const m = t.match(/^(.+?)\s+[-–—]\s+(.+)$/);

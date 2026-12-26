@@ -2,7 +2,7 @@
  * Palco — os três layouts e a tela inicial de cada um.
  * Estúdio: painel com atalhos. Roteiro: o repertório do dia. Vitrine: capas grandes.
  */
-import { esc, formatarTempo, transporTom } from './musica.js';
+import { esc, formatarTempo, transporTom, tocaYouTube, semSom, semisDe } from './musica.js';
 import { ehMidi } from './midi.js';
 import { ico, capaHtml, duracaoDe, duracaoTxt, quandoTxt } from './visual.js';
 
@@ -21,9 +21,9 @@ export const escolhaLayoutHtml = atual => `<div class="layouts" role="radiogroup
   <button type="button" role="radio" aria-checked="${k === atual}" data-layout-op="${k}">
     <svg viewBox="0 0 80 86" aria-hidden="true">${MINI[k]}</svg><b>${l.nome}</b><small>${l.txt}</small></button>`).join('')}</div>`;
 
-const tomDe = m => (m.tom && m.ajustes && m.ajustes.semis ? transporTom(m.tom, m.ajustes.semis) : m.tom || '');
+const tomDe = m => (m.tom && semisDe(m) ? transporTom(m.tom, semisDe(m)) : m.tom || '');
 const link = m => '#/m/' + encodeURIComponent(m.id);
-const estado = m => (!(m.pistas || []).length ? '<span class="sem">sem áudio</span>' : m.fila ? 'fila da IA' : ehMidi(m) ? 'MIDI' : m.pistas.length === 1 ? 'inteira' : m.pistas.length + ' pistas');
+const estado = m => (tocaYouTube(m) ? 'YouTube' : semSom(m) ? '<span class="sem">sem áudio</span>' : m.fila ? 'fila da IA' : ehMidi(m) ? 'MIDI' : m.pistas.length === 1 ? 'inteira' : m.pistas.length + ' pistas');
 
 /** linha da lista; extra = botão ao lado */
 export const linhaMusica = (m, extra = '') => `
@@ -66,7 +66,7 @@ function estudio({ lista, reps, rep, ultimas, por, chips, filtrada }) {
   const ult = ultimas.map(id => por[id]).filter(Boolean);
   const m = ult[0] || lista[0];
   const recentes = ult.slice(1, 10);
-  const semAudio = lista.filter(x => !(x.pistas || []).length).length;
+  const semAudio = lista.filter(semSom).length;
   const r = rep && resumo(rep, por);
   return `<div class="duas"><div class="col-a">
     <a class="continuar" href="${link(m)}" data-tocar-musica="${esc(m.id)}">
@@ -100,7 +100,7 @@ function roteiro({ reps, rep, por, tocadas, chips, filtrada, lista }) {
       ${r.ms.length ? `<div class="cartao-rep"><span><b>${r.txt}</b><small>${tocadas.length ? `${r.ms.filter(m => tocadas.includes(m.id)).length} já tocadas hoje · <button class="link" data-acao="limpar-tocadas">Recomeçar</button>` : "Tela acesa e letra grande"}</small></span><a class="bt bt-pri" href="#/palco/${encodeURIComponent(rep.id)}">Começar</a></div>
       <ol class="linha-do-tempo">${r.ms.map((m, i) => `<li class="${tocadas.includes(m.id) ? 'feita' : i === vez ? 'vez' : ''}"><a href="${link(m)}" data-rep-i="${i}">
         <span class="bola">${tocadas.includes(m.id) ? ico('feito') : i + 1}</span>
-        <span class="item-txt"><b>${esc(m.titulo)}</b><small>${[(m.pistas || []).length ? '' : '<span class="sem">sem áudio</span>', duracaoDe(m) ? formatarTempo(duracaoDe(m)) : '', esc(m.artista || '')].filter(Boolean).join(' · ')}</small></span>
+        <span class="item-txt"><b>${esc(m.titulo)}</b><small>${[semSom(m) ? '<span class="sem">sem áudio</span>' : tocaYouTube(m) ? 'YouTube' : '', duracaoDe(m) ? formatarTempo(duracaoDe(m)) : '', esc(m.artista || '')].filter(Boolean).join(' · ')}</small></span>
         ${tomDe(m) ? `<em class="tom tom-g">${esc(tomDe(m))}</em>` : ''}</a></li>`).join('')}</ol>`
       : `<div class="cartao-vazio"><p>Este repertório ainda não tem músicas. Procure acima e toque em ＋, ou monte a lista.</p><a class="bt bt-pri" href="#/r/${encodeURIComponent(rep.id)}">Montar a sequência</a></div>`}`;
   }
@@ -112,7 +112,7 @@ function roteiro({ reps, rep, por, tocadas, chips, filtrada, lista }) {
 /* ---- Vitrine ---- */
 function vitrine({ chips, filtrada }) {
   return `${titulo("Suas músicas", filtrada.length)}${chips}<div class="vitrine">${filtrada.map(m => `<a href="${link(m)}">
-    <span class="v-capa">${capaHtml(m, 'capa-q')}${tomDe(m) ? `<em class="tom">${esc(tomDe(m))}</em>` : ''}${(m.pistas || []).length ? `<button class="redondo" data-tocar-musica="${esc(m.id)}" aria-label="Tocar ${esc(m.titulo)}">${ico('tocar')}</button>` : ''}</span>
+    <span class="v-capa">${capaHtml(m, 'capa-q')}${tomDe(m) ? `<em class="tom">${esc(tomDe(m))}</em>` : ''}${!semSom(m) ? `<button class="redondo" data-tocar-musica="${esc(m.id)}" aria-label="Tocar ${esc(m.titulo)}">${ico('tocar')}</button>` : ''}</span>
     <b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.artista ? ' · ' : ''}${estado(m)}</small></a>`).join('')}</div>`;
 }
 
