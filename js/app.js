@@ -80,7 +80,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 12; // igual ao número em sw.js
+const VERSAO_APP = 13; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -2171,7 +2171,7 @@ async function telaAjustes() {
       aviso(`Layout ${LAYOUTS[lb.dataset.layoutOp].nome} ligado.`);
       return;
     }
-    const tb = e.target.closest('[data-tema]');
+    const tb = e.target.closest('button[data-tema]'); // só os botões: a própria página também tem data-tema
     if (tb) {
       prefs.set('tema', tb.dataset.tema); aplicarTema();
       for (const x of $$('.segmento [data-tema]')) x.setAttribute('aria-checked', x === tb);
