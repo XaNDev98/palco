@@ -15,7 +15,8 @@ import { telaGratis, baixandoVS } from './gratis.js';
 import { EXT_MIDI, preparandoMidi, ehMidi, lerMidi, fecharLeitor, porMidi, prepararMidi } from './midi.js';
 import { abrirYouTube, fecharYouTube, avisoNoVideo, VELOCIDADES } from './youtube.js';
 import { chaveYouTube, testarChave, buscarNoYouTube } from './busca-youtube.js';
-import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml } from './inicio.js';
+import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml, listaCompacta } from './inicio.js';
+import { fila, quemTxt, inicial, arrastavel } from './fila.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -80,7 +81,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 13; // igual ao número em sw.js
+const VERSAO_APP = 14; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -108,7 +109,7 @@ function abrirVideo(m) {
   P.sync = null;
   const tempo = VELOCIDADES.reduce((a, b) => (Math.abs(b - P.aj.tempo) < Math.abs(a - P.aj.tempo) ? b : a));
   P.aj.tempo = tempo;
-  const v = ytVolta && ytVolta.id === m.id && ytVolta.video === m.youtube && Date.now() - ytVolta.quando < 600000 && !$('.palco') ? ytVolta : null; // no modo palco começa sempre do início
+  const v = ytVolta && ytVolta.id === m.id && ytVolta.video === m.youtube && Date.now() - ytVolta.quando < 600000 && !$('.palco') && !P.doInicio ? ytVolta : null; // no modo palco e na fila começa sempre do início
   ytVolta = null;
   if ('mediaSession' in navigator) { // quem cuida dos botões do aparelho agora é o próprio YouTube
     navigator.mediaSession.metadata = null;
@@ -335,6 +336,7 @@ function mostrarContagem(beat, of) {
 function aoTerminar() {
   atualizarTransporte();
   marcarTocada();
+  if (P.rep && P.rep.itens) { chamarProximo(); return; }
   if (P.rep && P.rep.i < P.rep.musicas.length - 1) {
     if (prefs.get('seguir', false)) passoRepertorio(1, true);
     else aviso('Fim da música. Toque em “Próxima” para seguir o repertório.', 4000);
@@ -369,6 +371,7 @@ function atualizarTransporte() {
   const mini = $('#mini');
   if (mini && !mini.hidden) mini.classList.toggle('tocando', tocando);
   atualizarLetra();
+  encherLinha();
   rolarCifra();
 }
 
@@ -381,6 +384,11 @@ function atualizarLetra() {
   if (i === P.linhaAtual) return;
   P.linhaAtual = i;
   for (const el of $$('[data-linha-atual]')) el.textContent = i >= 0 ? P.linhas[i].txt || '♪' : '';
+  const ka = $('[data-kar-agora]');
+  if (ka) {
+    ka.textContent = i >= 0 ? P.linhas[i].txt || '♪' : '♪'; ka.style.transition = 'none'; ka.style.setProperty('--c', '0%'); void ka.offsetWidth; ka.style.transition = ''; // a linha nova começa apagada, sem esvaziar aos poucos
+    $('[data-kar-depois]').textContent = (P.linhas.slice(i + 1).find(l => l.txt.trim()) || { txt: '' }).txt;
+  }
   for (const box of $$('.letra-sync')) {
     const els = box.children;
     for (let k = 0; k < els.length; k++) els[k].className = k === i ? 'l-atual' : k < i ? 'l-passou' : '';
@@ -390,6 +398,14 @@ function atualizarLetra() {
       box.scrollTo({ top: alvo, behavior: 'smooth' });
     }
   }
+}
+/** Karaokê: a linha acende aos poucos. A letra só traz o começo de cada linha; o avanço dentro dela é estimado. */
+function encherLinha() {
+  const el = $('[data-kar-agora]'), l = P.linhas[P.linhaAtual]; if (!el || !l) return;
+  const prox = P.linhas[P.linhaAtual + 1], vao = prox ? prox.t - l.t : 99;
+  const dura = vao < 8 ? vao * 0.9 : Math.max(3, l.txt.length * 0.13);
+  const f = (motor.estado.pos + P.aj.atraso - l.t) / Math.max(0.3, dura);
+  el.style.setProperty('--c', Math.round(Math.min(1, Math.max(0, f)) * 1000) / 10 + '%');
 }
 function rolarCifra() {
   if (!prefs.get('rolarCifra', true)) return;
@@ -414,7 +430,7 @@ document.addEventListener('wheel', e => {
   b.dataset.mexendo = 1; clearTimeout(b._t); b._t = setTimeout(() => delete b.dataset.mexendo, 2500);
 }, { passive: true });
 
-/* ---------------- layout: Estúdio, Roteiro ou Vitrine ---------------- */
+/* ---------------- layout (a lista está em inicio.js) ---------------- */
 const layoutAtual = () => { const l = prefs.get('layout', 'estudio'); return LAYOUTS[l] ? l : 'estudio'; };
 function aplicarLayout() { document.body.dataset.layout = layoutAtual(); }
 aplicarLayout();
@@ -422,6 +438,8 @@ aplicarLayout();
 for (const [aba, i] of Object.entries({ musicas: 'inicio', repertorios: 'lista', nova: 'mais', biblioteca: 'estante', ajustes: 'ajustes' })) $(`#abas [data-aba="${aba}"] .ic`).innerHTML = ico(i);
 function usarLayout(l) {
   if (!LAYOUTS[l] || l === layoutAtual()) return;
+  // no Karaokê, a busca do YouTube já procura karaokês
+  if (l === 'karaoke') prefs.set('tipoYt', 'karaokê'); else if (layoutAtual() === 'karaoke' && prefs.get('tipoYt', '') === 'karaokê') prefs.set('tipoYt', '');
   prefs.set('layout', l); aplicarLayout();
   if (l === 'vitrine') { P.aba = 'capa'; prefs.set('aba', 'capa'); }
 }
@@ -442,6 +460,7 @@ function limparTocadas(rid) {
 }
 function marcarTocada() {
   if (!P.rep) return;
+  if (P.rep.itens) { fila.mudar(P.rep.itens[P.rep.i], { feito: true }); return; }
   const id = P.rep.musicas[P.rep.i], t = prefs.get('tocadas', null), v = t && t.dia === hojeTxt() ? t : { dia: hojeTxt(), rep: {} };
   v.rep[P.rep.id] = [...new Set([...(v.rep[P.rep.id] || []), id])];
   prefs.set('tocadas', v);
@@ -522,7 +541,7 @@ async function telaMusicas() {
   tela.innerHTML = `
     ${aberturaHtml(lay)}
     <div class="busca">
-      <input type="search" id="q" placeholder="Buscar no app e no YouTube, ou colar link" autocomplete="off" enterkeyhint="search">
+      <input type="search" id="q" placeholder="${lay === 'karaoke' ? 'O que vamos cantar?' : 'Buscar no app e no YouTube, ou colar link'}" aria-label="Buscar no app e no YouTube, ou colar link" autocomplete="off" enterkeyhint="search">
       <button class="bt bt-colar" data-acao="colar" aria-label="Colar link ou texto">Colar</button>
     </div>
     ${lista.length ? `<div id="convite-vs">${conviteVS()}</div>` : ''}
@@ -550,9 +569,12 @@ async function telaMusicas() {
     $('#inicio').innerHTML = inicioHtml(lay, {
       lista, reps, rep, chips, por: porId(), ultimas: prefs.get('ultimas', []),
       tocadas: rep ? tocadasHoje(rep.id) : [], filtrada: lista.filter(m => !f || m.estilo === f),
+      fila: fila.ler(), botao: m => btIncluir('m:' + m.id, false), aba: prefs.get('focoAba', 'recentes'), tipo: prefs.get('filtroTipo', ''), atual: P.musica && P.musica.id,
     });
+    const fl = $('#fila'); if (fl) arrastavel(fl, ids => { fila.ordenar(ids); pintarInicio(); });
   };
   const medirRep = () => {
+    if (lay === 'compacto') { medirDuracoes(lista.slice(0, 80)).then(mudou => { if (mudou && $('#inicio')) pintarInicio(); }).catch(() => { }); return; }
     const rep = repDaVez(), por = porId(); if (!rep || lay === 'vitrine') return;
     medirDuracoes(rep.musicas.map(x => por[x]).filter(Boolean)).then(mudou => { if (mudou && $('#inicio')) pintarInicio(); }).catch(() => { });
   };
@@ -563,10 +585,11 @@ async function telaMusicas() {
   let pedido = 0, espera = 0;
 
   const noAlvo = id => alvo && alvo.musicas.includes(id);
-  const btIncluir = (chave, dentro) => `<button class="bt-incluir${dentro ? ' dentro' : ''}" data-incluir="${esc(chave)}" aria-label="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}" title="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}">${dentro ? '✓' : '＋'}</button>`;
+  const btIncluir = (chave, dentro) => lay === 'karaoke' ? `<button class="bt-incluir" data-incluir="${esc(chave)}" aria-label="Pôr na fila" title="Pôr na fila">＋</button>` : `<button class="bt-incluir${dentro ? ' dentro' : ''}" data-incluir="${esc(chave)}" aria-label="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}" title="${dentro ? 'Tirar do repertório' : 'Incluir no repertório'}">${dentro ? '✓' : '＋'}</button>`;
   const pintarAlvo = () => {
     const el = $('#alvo');
     el.hidden = !q.value.trim();
+    if (lay === 'karaoke') { el.innerHTML = '<span>Toque em ＋ para pôr na fila, ou na música para cantar agora.</span>'; return; }
     el.innerHTML = `<span>O que você escolher entra em</span><button class="chip on" data-acao="trocar-alvo">${esc(alvo ? alvo.nome : NOME_PESQUISAS)} ▾</button>${alvo ? `<a class="link" href="#/r/${encodeURIComponent(alvo.id)}">ver (${alvo.musicas.length})</a>` : ''}`;
   };
   /* busca direta no YouTube: dentro do app com a chave do Google; sem ela, abre o YouTube com a busca pronta */
@@ -662,7 +685,13 @@ async function telaMusicas() {
   };
   q.oninput = () => { prefs.set('busca', q.value); desenhar(); buscarWeb(); };
   q.onkeydown = e => { if (e.key === 'Enter') { q.blur(); procurarYt(); } };
+  // Foco no celular: a busca fica embaixo, perto do polegar, e sobe quando a pessoa vai digitar
+  const caixa = q.closest('.busca');
+  caixa.classList.toggle('aberta', !!q.value.trim());
+  q.onfocus = () => { if (lay === 'foco' && !caixa.classList.contains('aberta')) { caixa.classList.add('aberta'); scrollTo(0, 0); } };
+  q.onblur = () => setTimeout(() => { if (document.activeElement !== q && !q.value.trim()) caixa.classList.remove('aberta'); }, 400);
   desenhar(); buscarWeb(); medirRep();
+  const limparBusca = () => { q.value = ''; prefs.set('busca', ''); web = []; pedido++; clearTimeout(espera); desenhar(); scrollTo(0, 0); };
 
   tela.onclick = async e => {
     const c = e.target.closest('[data-estilo]');
@@ -679,7 +708,35 @@ async function telaMusicas() {
     if (ri) { const rep = repDaVez(), por = porId(); P.rep = { id: rep.id, musicas: rep.musicas.filter(x => por[x]), i: +ri.dataset.repI, volta: '#/' }; return; }
     const rc = e.target.closest('[data-rep-inicio]');
     if (rc) { prefs.set('repInicio', rc.dataset.repInicio); pintarInicio(); medirRep(); return; }
+    const fa = e.target.closest('[data-foco-aba]');
+    if (fa) { prefs.set('focoAba', fa.dataset.focoAba); pintarInicio(); return; }
+    const ft = e.target.closest('[data-tipo]');
+    if (ft) { prefs.set('filtroTipo', ft.dataset.tipo); pintarInicio(); return; }
+    const fc = e.target.closest('[data-fila-cantar]');
+    if (fc) { cantarDaFila(fc.dataset.filaCantar, porId()); return; }
+    const fo = e.target.closest('[data-fila-abrir]');
+    if (fo) { janelaFila(fo.dataset.filaAbrir, porId(), pintarInicio); return; }
     const inc = e.target.closest('[data-incluir]');
+    if (inc && lay === 'karaoke') {
+      const tipo = inc.dataset.incluir[0], k = inc.dataset.incluir.slice(2);
+      const x = tipo === 'm' ? lista.find(y => y.id === k) : tipo === 'y' ? { ...ytb.itens[+k], busca: q.value.trim() } : web[+k];
+      const quem = await perguntarCantor(x.titulo); if (quem == null) return;
+      inc.disabled = true; inc.textContent = '…';
+      try {
+        let m = x;
+        if (tipo !== 'm') {
+          m = await trazerDaInternet(x);
+          if (!lista.some(y => y.id === m.id)) lista.push(m); lista.sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt'));
+          await porNoAlvo(m); // o que vem da busca continua entrando também no repertório
+        }
+        const n = fila.por(m.id, quem);
+        if (!$('#inicio')) return; // já saiu desta tela
+        limparBusca();
+        if (semSom(m)) pedirAudio(m, `“${m.titulo}” entrou na fila (${n}ª)`);
+        else aviso(`${quem ? quem + ' entrou' : 'Entrou'} na fila (${n}ª).`, 3000);
+      } catch (err) { aviso('Não deu para incluir: ' + err.message, 4000); if ($('#inicio')) desenhar(); }
+      return;
+    }
     if (inc) {
       inc.disabled = true;
       const [tipo, k] = [inc.dataset.incluir[0], inc.dataset.incluir.slice(2)];
@@ -725,6 +782,7 @@ async function telaMusicas() {
     }
     const b = e.target.closest('[data-acao]'); if (!b) return;
     if (b.dataset.acao === 'layout') janelaLayout();
+    else if (b.dataset.acao === 'fila-limpar') { fila.limparFeitos(); pintarInicio(); }
     else if (b.dataset.acao === 'yt-buscar') procurarYt();
     else if (b.dataset.acao === 'yt-chave') janelaChave(() => { pintarYt(); procurarYt(); });
     else if (b.dataset.acao === 'limpar-tocadas') { limparTocadas(repDaVez().id); pintarInicio(); }
@@ -754,6 +812,62 @@ async function telaMusicas() {
       };
     }
   };
+}
+
+/* ---------------- fila do Karaokê ---------------- */
+/** devolve o nome ('' = sem nome) ou null se a pessoa desistir */
+function perguntarCantor(musica, valor = '') {
+  return new Promise(ok => {
+    const nomes = fila.nomes();
+    const j = janela(`<h3>Quem vai cantar?</h3><p class="j-txt">${esc(musica)}</p>
+      <input class="campo" id="quem" maxlength="40" autocomplete="off" placeholder="Nome (pode deixar em branco)" aria-label="Nome de quem vai cantar" value="${esc(valor)}">
+      ${nomes.length ? `<div class="chips chips-nomes">${nomes.map(n => `<button class="chip" data-nome="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      <div class="j-bts"><button class="bt" data-fechar>Cancelar</button><button class="bt bt-pri" data-ok>${valor ? 'Guardar' : 'Pôr na fila'}</button></div>`);
+    const inp = $('#quem'), vai = v => { j.fechar(); ok(v.trim()); };
+    inp.focus();
+    inp.onkeydown = e => { if (e.key === 'Enter') vai(inp.value); };
+    const c = $('#camada'), fecha = c.onclick;
+    c.onclick = e => {
+      const n = e.target.closest('[data-nome]');
+      if (n) vai(n.dataset.nome);
+      else if (e.target.closest('[data-ok]')) vai(inp.value);
+      else if (e.target === c || e.target.closest('[data-fechar]')) { fecha(e); ok(null); }
+    };
+  });
+}
+function cantarDaFila(id, por) {
+  const l = fila.espera().filter(x => por[x.m]), i = Math.max(0, l.findIndex(x => x.id === id));
+  if (!l.length) return;
+  P.rep = { id: 'fila', itens: l.map(x => x.id), cantores: l.map(x => x.quem), musicas: l.map(x => x.m), i, volta: '#/' };
+  P.doInicio = true;
+  if (!semSom(por[l[i].m])) { motor.acordar(); P.tocarAoAbrir = l[i].m; }
+  location.hash = '#/m/' + encodeURIComponent(l[i].m);
+}
+function janelaFila(id, por, aoMudar) {
+  const x = fila.ler().find(y => y.id === id); if (!x) return;
+  const j = janela(`<h3>${esc(quemTxt(x.quem))}</h3><p class="j-txt">${esc(por[x.m].titulo)}</p><div class="menu">
+      <button class="mi" data-f="cantar">${ico('microfone')} Cantar agora</button>
+      <button class="mi" data-f="nome">✎ Trocar o nome</button>
+      <button class="mi mi-perigo" data-f="tirar">${ico('lixo')} Tirar da fila</button></div>
+    <div class="j-bts"><button class="bt" data-fechar>Fechar</button></div>`);
+  j.el.onclick = async e => {
+    const f = e.target.closest('[data-f]'); if (!f) return;
+    j.fechar();
+    if (f.dataset.f === 'cantar') cantarDaFila(id, por);
+    else if (f.dataset.f === 'tirar') { fila.tirar(id); aoMudar(); }
+    else { const quem = await perguntarCantor(por[x.m].titulo, x.quem); if (quem != null) { fila.mudar(id, { quem }); aoMudar(); } }
+  };
+}
+/** terminou uma música da fila: chama quem vem depois */
+async function chamarProximo() {
+  const r = P.rep, i = r.i + 1, atual = r.cantores[r.i];
+  const n = r.musicas[i] && await musicas.pegar(r.musicas[i]);
+  if (P.rep !== r || r.i !== i - 1 || !$('.player')) return;
+  const j = janela(`<div class="chamada"><h3>${atual ? `Palmas para ${esc(atual)}!` : 'Palmas!'}</h3>
+    ${n ? `<small>Agora é a vez de</small><span class="cantor">${esc(inicial(r.cantores[i]))}</span><b>${esc(quemTxt(r.cantores[i]))}</b><p>${esc(n.titulo)}</p>` : '<p>A fila acabou. Volte ao início para pôr mais músicas.</p>'}</div>
+    <div class="j-bts j-bts-col">${n ? `<button class="bt bt-pri" data-vai>${ico('microfone')} Começar</button>` : ''}<a class="bt" href="#/" data-fechar>Voltar para a fila</a></div>`);
+  const b = $('[data-vai]', j.el);
+  if (b) b.onclick = () => { j.fechar(); if (!semSom(n)) { motor.acordar(); P.tocarAoAbrir = n.id; } passoRepertorio(1); };
 }
 
 /** repertório onde entram as músicas escolhidas na busca: o que a pessoa escolheu ou “Minhas pesquisas”, criado na hora */
@@ -840,17 +954,25 @@ async function telaPlayer(id) {
   if (!m) { tela.innerHTML = `<div class="vazio"><p>Música não encontrada.</p><a class="bt" href="#/">Voltar</a></div>`; return; }
   document.body.dataset.tela = 'player';
   lembrarAberta(id);
-  if (P.rep) { const i = P.rep.musicas.indexOf(id); if (i < 0) P.rep = null; else P.rep.i = i; }
+  if (P.rep) { const i = P.rep.musicas[P.rep.i] === id ? P.rep.i : P.rep.musicas.indexOf(id); if (i < 0) P.rep = null; else P.rep.i = i; } // a mesma música pode estar duas vezes na fila
   const abas = abasDoPlayer(m);
   P.aba = prefs.get('aba', 'letra');
   if (!abas.includes(P.aba)) P.aba = 'letra';
   const volta = P.rep ? P.rep.volta || '#/r/' + encodeURIComponent(P.rep.id) : '#/';
-  tela.innerHTML = `<div class="player" data-aba="${P.aba}">
+  const lay = layoutAtual(), item = P.rep && P.rep.itens ? P.rep.itens[P.rep.i] : '', quem = item ? P.rep.cantores[P.rep.i] : '';
+  let aoLado = '';
+  if (lay === 'compacto') {
+    const todas = await musicas.todas(), topo = $('.p-lista') ? $('.p-lista').scrollTop : -1;
+    if (location.hash !== '#/m/' + encodeURIComponent(id)) return;
+    P.listaTopo = topo;
+    aoLado = `<aside class="p-lista" aria-label="Lista de músicas">${listaCompacta(P.rep ? P.rep.musicas.map(x => todas.find(y => y.id === x)).filter(Boolean) : todas, id, true)}</aside>`;
+  }
+  tela.innerHTML = `<div class="player${lay === 'foco' && P.focoMais ? ' mais' : ''}" data-aba="${P.aba}">${aoLado}
     <div class="p-fundo" aria-hidden="true">${capaHtml(m)}</div>
     <header class="p-topo">
       <a class="bt-ic" href="${volta}" aria-label="Voltar">${ico('voltar')}</a>
-      ${capaHtml(m, 'p-capa')}
-      <div class="p-tit"><b>${esc(m.titulo)}</b><small>${P.rep ? `${P.rep.i + 1} de ${P.rep.musicas.length}${m.artista ? ' · ' : ''}` : ''}${esc(m.artista || '')}</small></div>
+      ${quem ? `<span class="cantor">${esc(inicial(quem))}</span>` : capaHtml(m, 'p-capa')}
+      <div class="p-tit">${quem ? `<b>${esc(quem)} canta agora</b><small>${esc(m.titulo)}${m.artista ? ' · ' + esc(m.artista) : ''}</small>` : `<b>${esc(m.titulo)}</b><small>${P.rep ? `${P.rep.i + 1} de ${P.rep.musicas.length}${m.artista ? ' · ' : ''}` : ''}${esc(m.artista || '')}</small>`}</div>
       <button class="bt-ic" data-acao="layout" aria-label="Trocar o layout">${ico('layout')}</button>
       <button class="bt-ic" data-acao="menu" aria-label="Mais opções">⋯</button>
     </header>
@@ -862,9 +984,14 @@ async function telaPlayer(id) {
     <section class="p-corpo" id="corpo"><div class="vazio" id="carregando">${tocaYouTube(m) ? 'Abrindo…' : 'Abrindo as pistas…'}</div></section>
     <div class="dock" id="dock"></div>
   </div>`;
+  const lat = $('.p-lista');
+  if (lat) { if (P.listaTopo >= 0) lat.scrollTop = P.listaTopo; else { const a = $('.atual', lat); if (a) lat.scrollTop = a.offsetTop - lat.clientHeight / 3; } }
+  const doInicio = P.doInicio;
   try { if (await abrirNoMotor(m) === false) return; }
   catch (e) { P.tocarAoAbrir = null; $('#corpo').innerHTML = `<div class="vazio"><p>${esc(e.message)}</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a></div>`; return; }
   if (location.hash !== '#/m/' + encodeURIComponent(id)) { P.tocarAoAbrir = null; return; } // já saiu desta tela enquanto as pistas abriam
+  P.doInicio = false;
+  if (doInicio && !motor.externo && motor.estado.pos > 0) motor.ir(0);
   desenharCorpo();
   desenharDock();
   atualizarTransporte();
@@ -872,7 +999,11 @@ async function telaPlayer(id) {
   tela.oninput = inputPlayer;
   const tecla = e => teclasPlayer(e);
   document.addEventListener('keydown', tecla);
-  saindo = () => { document.removeEventListener('keydown', tecla); if (P.sync) P.sync = null; largarVideo(); };
+  saindo = () => {
+    document.removeEventListener('keydown', tecla); if (P.sync) P.sync = null;
+    if (item && P.musica === m && motor.estado.dur && motor.estado.pos > motor.estado.dur * 0.6) fila.mudar(item, { feito: true }); // saiu quase no fim: já cantou
+    largarVideo();
+  };
   if (P.tocarAoAbrir === id && !semSom(m) && !motor.estado.tocando) tocarPausar();
   P.tocarAoAbrir = null;
 }
@@ -887,7 +1018,9 @@ function desenharCorpo() {
     c.innerHTML = `<div class="vista-capa">${capaHtml(m, 'capa-x')}<div class="v-tit"><b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}</small></div>
       ${P.linhas.length ? '<p class="v-linha" data-linha-atual></p>' : ''}</div>`;
   } else if (P.aba === 'letra') {
-    if (P.linhas.length) {
+    if (P.linhas.length && layoutAtual() === 'karaoke' && !$('.palco')) {
+      c.innerHTML = acertarHtml(m) + `<div class="kar" style="--fs:${P.aj.fonte}"><p class="kar-agora"><span data-kar-agora></span></p><p class="kar-depois" data-kar-depois></p></div>`;
+    } else if (P.linhas.length) {
       c.innerHTML = acertarHtml(m) + `<ol class="letra-sync" style="--fs:${P.aj.fonte}">${P.linhas.map((l, i) => `<li data-i="${i}">${esc(l.txt) || '<span class="pausa">♪</span>'}</li>`).join('')}</ol>`;
     } else if (m.letra) {
       c.innerHTML = `<div class="letra-livre" style="--fs:${P.aj.fonte}">${esc(m.letra).replace(/\n/g, '<br>')}</div>
@@ -979,13 +1112,15 @@ function desenharDock() {
   let navRep = '';
   if (P.rep) {
     const ultima = P.rep.i >= P.rep.musicas.length - 1;
-    navRep = lay === 'roteiro'
+    const nomeado = lay === 'roteiro' || lay === 'karaoke', prox = P.rep.itens && !ultima ? P.rep.cantores[P.rep.i + 1] : '';
+    navRep = nomeado
       ? `<div class="a-seguir"><button class="bt-red" data-acao="rep" data-d="-1" ${P.rep.i ? '' : 'disabled'} aria-label="Música anterior">${ico('voltar')}</button>
-          <button class="seguinte" data-acao="rep" data-d="1" ${ultima ? 'disabled' : ''}><span><small>${ultima ? 'Repertório' : 'A seguir'}</small><b id="seguinte">${ultima ? 'Última música' : '…'}</b></span>${ultima ? '' : ico('seta')}</button></div>`
+          <button class="seguinte" data-acao="rep" data-d="1" ${ultima ? 'disabled' : ''}><span><small>${ultima ? (P.rep.itens ? 'Fila' : 'Repertório') : prox ? `${esc(prox)}, prepare-se` : 'A seguir'}</small><b id="seguinte">${ultima ? 'Última música' : '…'}</b></span>${ultima ? '' : ico('seta')}</button></div>`
       : `<div class="rep-nav"><button class="bt" data-acao="rep" data-d="-1" ${P.rep.i ? '' : 'disabled'}>‹ Anterior</button><span>${P.rep.i + 1} de ${P.rep.musicas.length}</span><button class="bt" data-acao="rep" data-d="1" ${ultima ? 'disabled' : ''}>Próxima ›</button></div>`;
-    if (lay === 'roteiro' && !ultima) musicas.pegar(P.rep.musicas[P.rep.i + 1]).then(n => { const el = $('#seguinte'); if (el && n) el.textContent = n.titulo; }).catch(() => { });
+    if (nomeado && !ultima) musicas.pegar(P.rep.musicas[P.rep.i + 1]).then(n => { const el = $('#seguinte'); if (el && n) el.textContent = n.titulo; }).catch(() => { });
   }
-  if (tocaYouTube(m)) { d.innerHTML = dockVideo(m) + navRep; atualizarTransporte(); return; }
+  const barra = `<div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>`;
+  if (tocaYouTube(m)) { d.innerHTML = lay === 'foco' ? dockFoco(barra, dockVideo(m), navRep) : barra + dockVideo(m) + navRep; atualizarTransporte(); return; }
   if (!(m.pistas || []).length) {
     d.innerHTML = `<div class="sem-audio">
         <p><b>Esta música ainda não tem áudio.</b> ${m.lrc ? 'A letra já acompanha a música' : m.letra ? 'A letra já está aqui' : 'Ela já está no app'}. Toque pelo YouTube, sem baixar nada, ou escolha um arquivo (VS ou MP3) para mudar o tom e tirar instrumentos.</p>
@@ -995,7 +1130,7 @@ function desenharDock() {
     return;
   }
   const notaFila = m.fila ? `<p class="fila-nota">${m.fila.estado === 'erro' ? 'A IA não conseguiu separar esta música; ela toca inteira.' : FILA.atual === m.id ? 'A IA está separando as pistas. Por enquanto toca a música inteira.' : 'Na fila da IA para separar as pistas. Por enquanto toca a música inteira.'} <a href="#/biblioteca">Biblioteca</a></p>` : '';
-  const tempo = lay === 'estudio' ? '' : `<div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>`;
+  const tempo = lay === 'estudio' ? '' : barra;
   const controles = `<div class="controles">
       <div class="ctl-tom">
         <button class="bt-red" data-acao="tom" data-d="-1" aria-label="Baixar meio tom">−</button>
@@ -1014,8 +1149,20 @@ function desenharDock() {
       </div>
     </div>`;
   const mixer = `<div class="mixer" id="mixer">${mixerHtml()}</div>`;
-  d.innerHTML = notaFila + (lay === 'estudio' ? mixer + controles : tempo + controles + mixer) + navRep;
+  d.innerHTML = lay === 'foco' ? dockFoco(tempo, notaFila + controles + mixer, navRep) : notaFila + (lay === 'estudio' ? mixer + controles : tempo + controles + mixer) + navRep;
   atualizarTransporte();
+}
+
+/** Foco: uma linha só; o resto abre no botão Mais */
+function dockFoco(barra, controles, navRep) {
+  const m = P.musica, tom = tomAtual(), r = P.rep;
+  const lado = tocaYouTube(m) ? `<button class="bt" data-aba-p="${P.aba === 'cifra' ? 'letra' : 'cifra'}">${P.aba === 'cifra' ? 'Letra' : 'Cifra'}</button>`
+    : `<button class="bt" data-acao="foco-mais">Tom ${esc(tom || (P.aj.semis > 0 ? '+' : '') + P.aj.semis)}</button>`;
+  const pulo = d => (r ? `<button class="bt-red" data-acao="rep" data-d="${d}" ${r.musicas[r.i + d] ? '' : 'disabled'} aria-label="${d < 0 ? 'Música anterior' : 'Próxima música'}">${ico(d < 0 ? 'anterior' : 'proxima')}</button>`
+    : `<button class="bt-red" data-acao="${d < 0 ? 'voltar' : 'avancar'}" aria-label="${d < 0 ? 'Voltar' : 'Avançar'} 10 segundos">${d < 0 ? '↺' : '↻'}</button>`);
+  return `${barra}<div class="foco-linha">${lado}<span>${pulo(-1)}<button class="bt-play" data-acao="tocar" aria-label="Tocar"></button>${pulo(1)}</span>
+      <button class="bt" data-acao="foco-mais" aria-expanded="${!!P.focoMais}">${P.focoMais ? 'Menos ▾' : 'Mais ▴'}</button></div>
+    ${P.focoMais ? `<div class="foco-extra">${controles}${navRep}</div>` : ''}`;
 }
 
 /** controles da música que toca pelo YouTube: o tom só muda na cifra */
@@ -1027,8 +1174,7 @@ function dockVideo(m) {
     : P.linhas.length ? `<button class="bt-red" data-acao="atraso" data-d="0.5" aria-label="Letra meio segundo mais cedo">−</button>
         <div class="tom-vis"><small>Letra</small><b class="atraso-vis">${atrasoTxt()}</b><small>${aj.atraso ? (aj.atraso > 0 ? 'mais cedo' : 'mais tarde') : '&nbsp;'}</small></div>
         <button class="bt-red" data-acao="atraso" data-d="-0.5" aria-label="Letra meio segundo mais tarde">+</button>` : '';
-  return `<div class="tempo-linha"><span data-pos>0:00</span><input type="range" data-barra min="0" step="0.1" aria-label="Posição"><span data-dur>0:00</span></div>
-    <div class="controles ctl-video">
+  return `<div class="controles ctl-video">
       <div class="ctl-tom">${lado}</div>
       <div class="ctl-play">
         <button class="bt-red bt-10" data-acao="voltar" aria-label="Voltar 10 segundos">↺</button>
@@ -1085,7 +1231,15 @@ function repintarOnda() {
 
 async function cliquePlayer(e) {
   const ab = e.target.closest('[data-aba-p]');
-  if (ab) { P.aba = ab.dataset.abaP; prefs.set('aba', P.aba); $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b === ab)); desenharCorpo(); if (tocaYouTube(P.musica)) desenharDock(); return; }
+  if (ab) { P.aba = ab.dataset.abaP; prefs.set('aba', P.aba); $$('[data-aba-p]').forEach(b => b.classList.toggle('on', b.dataset.abaP === P.aba)); desenharCorpo(); if (tocaYouTube(P.musica) || layoutAtual() === 'foco') desenharDock(); return; }
+  const tm = e.target.closest('[data-tocar-musica]');
+  if (tm) { // lista ao lado (Compacto)
+    e.preventDefault();
+    if (tm.dataset.tocarMusica === P.musica.id) { tocarPausar(); return; }
+    motor.acordar(); P.tocarAoAbrir = tm.dataset.tocarMusica;
+    location.hash = '#/m/' + encodeURIComponent(P.tocarAoAbrir);
+    return;
+  }
   const pt = e.target.closest('button[data-parte]');
   if (pt) { motor.ir(partesDe(P.musica)[+pt.dataset.parte].t); P.linhaAtual = -2; return; }
   const li = e.target.closest('.letra-sync li');
@@ -1137,6 +1291,7 @@ async function cliquePlayer(e) {
     case 'rep': passoRepertorio(+b.dataset.d); break;
     case 'menu': menuMusica(); break;
     case 'layout': janelaLayout(); break;
+    case 'foco-mais': P.focoMais = !P.focoMais; $('.player').classList.toggle('mais', P.focoMais); desenharDock(); break;
     case 'partes': janelaPartes(); break;
     case 'sincronizar': iniciarSync(); break;
     case 'sync-marcar': marcarSync(); break;
@@ -1998,7 +2153,9 @@ async function passoRepertorio(d, tocarDepois) {
   P.rep.i = i;
   const palco = location.hash.startsWith('#/palco/');
   if (palco) { await carregarNoPalco(tocarDepois); return; }
-  location.hash = '#/m/' + encodeURIComponent(P.rep.musicas[i]);
+  P.doInicio = true;
+  const h = '#/m/' + encodeURIComponent(P.rep.musicas[i]);
+  if (location.hash === h) rotear(); else location.hash = h; // a mesma música de novo, com outra pessoa
   if (tocarDepois) { const espera = setInterval(() => { if (P.musica && P.musica.id === P.rep.musicas[i] && !P.carregando) { clearInterval(espera); tocarPausar(); } }, 200); setTimeout(() => clearInterval(espera), 20000); }
 }
 
@@ -2122,7 +2279,7 @@ async function telaAjustes() {
       </section>
       <section><h2>Layout</h2>
         ${escolhaLayoutHtml(layoutAtual())}
-        <p class="ajuda">Muda a tela inicial e o player. As músicas, os repertórios e os ajustes são os mesmos nos três. Dá para trocar também pelo botão de layout no topo do início e do player.</p>
+        <p class="ajuda">Muda a tela inicial e o player. As músicas, os repertórios e os ajustes são os mesmos em todos. Dá para trocar também pelo botão de layout no topo do início e do player.</p>
       </section>
       <section><h2>No palco</h2>
         <label class="sw"><span>Contagem antes de entrar<small>Cliques no andamento da música (BPM) antes de começar.</small></span><input type="checkbox" data-pref="contagem" ${prefs.get('contagem', true) ? 'checked' : ''}></label>

@@ -1,5 +1,5 @@
 /*
- * Palco — peças visuais usadas pelos três layouts: ícones, cor de cada
+ * Palco — peças visuais usadas por todos os layouts: ícones, cor de cada
  * instrumento, capas (imagem do vídeo ou cor gerada pelo título) e onda do som.
  */
 import { esc } from './musica.js';
@@ -13,6 +13,9 @@ const SVG = {
   layout: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M11 10v10"/>',
   tocar: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   feito: '<path d="m5.5 12.5 4.2 4.2 8.8-9.2"/>',
+  alca: '<path d="M5 9h14M5 15h14"/>',
+  proxima: '<path d="M6 6v12l9-6zM18 6v12" fill="currentColor"/>',
+  anterior: '<path d="M18 6v12l-9-6zM6 6v12" fill="currentColor"/>',
   seta: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   voltar: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   baixar: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',

@@ -1,22 +1,30 @@
 /*
- * Palco — os três layouts e a tela inicial de cada um.
+ * Palco — os layouts e a tela inicial de cada um.
  * Estúdio: painel com atalhos. Roteiro: o repertório do dia. Vitrine: capas grandes.
+ * Karaokê: fila de cantores. Foco: uma música em destaque. Compacto: lista com filtros.
  */
 import { esc, formatarTempo, transporTom, tocaYouTube, semSom, semisDe } from './musica.js';
 import { ehMidi } from './midi.js';
+import { quemTxt, inicial } from './fila.js';
 import { ico, capaHtml, duracaoDe, duracaoTxt, quandoTxt } from './visual.js';
 
 export const LAYOUTS = {
   estudio: { nome: 'Estúdio', txt: 'Painel com atalhos; player com a onda do som e mesa de som.' },
   roteiro: { nome: 'Roteiro', txt: 'Abre no repertório do dia; letra grande e a próxima música à vista.' },
   vitrine: { nome: 'Vitrine', txt: 'Capas grandes, como nos apps de música.' },
+  karaoke: { nome: 'Karaokê', txt: 'Fila com quem vai cantar; a linha acende enquanto a pessoa canta.' },
+  foco: { nome: 'Foco', txt: 'Letra bem grande; o resto fica guardado no botão Mais.' },
+  compacto: { nome: 'Compacto', txt: 'Muitas músicas por tela, com filtros; no tablet deitado, a lista fica ao lado.' },
 };
 const MINI = {
   estudio: '<rect x="8" y="10" width="64" height="22" rx="5" class="m-a"/><rect x="8" y="37" width="30" height="18" rx="4"/><rect x="42" y="37" width="30" height="18" rx="4"/><rect x="8" y="60" width="18" height="18" rx="4"/><rect x="31" y="60" width="18" height="18" rx="4"/><rect x="54" y="60" width="18" height="18" rx="4"/>',
   roteiro: '<rect x="8" y="10" width="40" height="7" rx="3"/><rect x="54" y="8" width="18" height="11" rx="5.5" class="m-a"/>' + [28, 42, 56, 70].map((y, i) => `<circle cx="13" cy="${y + 3}" r="5"${i === 1 ? ' class="m-a"' : ''}/><rect x="23" y="${y}" width="${[44, 36, 49, 40][i]}" height="6" rx="3"/>`).join(''),
   vitrine: '<rect x="8" y="10" width="30" height="30" rx="6" class="m-a"/><rect x="42" y="10" width="30" height="30" rx="6"/><rect x="8" y="46" width="30" height="30" rx="6"/><rect x="42" y="46" width="30" height="30" rx="6"/>',
+  karaoke: [10, 28, 46].map((y, i) => `<circle cx="15" cy="${y + 6}" r="6"${i ? '' : ' class="m-a"'}/><rect x="26" y="${y + 2}" width="${[44, 34, 40][i]}" height="8" rx="4"${i ? '' : ' class="m-a"'}/>`).join('') + '<rect x="8" y="66" width="64" height="13" rx="6.5"/>',
+  foco: '<rect x="8" y="12" width="44" height="7" rx="3.5"/><rect x="8" y="26" width="64" height="13" rx="5" class="m-a"/><rect x="8" y="46" width="54" height="9" rx="4"/><rect x="8" y="61" width="40" height="7" rx="3.5"/>',
+  compacto: [10, 20, 30, 40, 50, 60, 70].map((y, i) => `<rect x="8" y="${y}" width="${[42, 36, 46, 32, 44, 38, 40][i]}" height="5" rx="2.5"${i === 1 ? ' class="m-a"' : ''}/><rect x="62" y="${y}" width="10" height="5" rx="2.5"${i === 1 ? ' class="m-a"' : ''}/>`).join(''),
 };
-/** as três opções com miniatura (Ajustes e janela de troca) */
+/** as opções com miniatura (Ajustes e janela de troca) */
 export const escolhaLayoutHtml = atual => `<div class="layouts" role="radiogroup" aria-label="Layout">${Object.entries(LAYOUTS).map(([k, l]) => `
   <button type="button" role="radio" aria-checked="${k === atual}" data-layout-op="${k}">
     <svg viewBox="0 0 80 86" aria-hidden="true">${MINI[k]}</svg><b>${l.nome}</b><small>${l.txt}</small></button>`).join('')}</div>`;
@@ -116,7 +124,49 @@ function vitrine({ chips, filtrada }) {
     <b>${esc(m.titulo)}</b><small>${esc(m.artista || '')}${m.artista ? ' · ' : ''}${estado(m)}</small></a>`).join('')}</div>`;
 }
 
+/* ---- Karaokê ---- */
+function karaoke({ por, fila, chips, filtrada, botao }) {
+  const espera = fila.filter(x => !x.feito && por[x.m]), foram = fila.filter(x => x.feito);
+  const topo = espera.length ? `${titulo('Fila de hoje', espera.length)}
+    <button class="bt bt-pri bt-grande fila-ir" data-fila-cantar="${esc(espera[0].id)}">${ico('microfone')} Começar${espera[0].quem ? ` com ${esc(espera[0].quem)}` : ''}</button>
+    <ol class="fila" id="fila">${espera.map(x => `<li data-fila="${esc(x.id)}">
+      <button class="fila-item" data-fila-abrir="${esc(x.id)}"><span class="cantor">${esc(inicial(x.quem))}</span>
+        <span class="item-txt"><b>${esc(quemTxt(x.quem))}</b><small>${esc(por[x.m].titulo)}${semSom(por[x.m]) ? ' · <span class="sem">sem áudio</span>' : ''}</small></span></button>
+      <button class="bt-ic alca" aria-label="Mudar a ordem de ${esc(quemTxt(x.quem))}: arraste ou use as setas">${ico('alca')}</button></li>`).join('')}</ol>`
+    : `<div class="cartao-vazio"><h2>O que vamos cantar?</h2><p>Procure a música acima, toque em ＋ e diga quem vai cantar. Ela entra na fila.</p></div>`;
+  return `<div class="duas"><div class="col-a">${topo}
+    ${foram.length ? `<p class="fila-foram">✓ Já cantaram: ${foram.map(x => esc(quemTxt(x.quem))).join(', ')} · <button class="link" data-acao="fila-limpar">Limpar</button></p>` : ''}
+    </div><div class="col-b">${titulo('Suas músicas', filtrada.length)}${chips}<ul class="lista">${filtrada.map(m => linhaMusica(m, botao(m))).join('')}</ul></div></div>`;
+}
+
+/* ---- Foco ---- */
+function foco({ lista, reps, ultimas, por, chips, filtrada, aba }) {
+  const ult = ultimas.map(id => por[id]).filter(Boolean), m = ult[0] || lista[0];
+  const ABAS = { recentes: 'Recentes', repertorios: 'Repertórios', todas: 'Todas' };
+  const corpo = aba === 'repertorios'
+    ? `<ul class="lista">${reps.map(r => `<li class="item-linha"><a class="item" href="#/r/${encodeURIComponent(r.id)}"><span class="capa capa-lista">${ico('lista')}</span><span class="item-txt"><b>${esc(r.nome)}</b><small>${resumo(r, por).txt}</small></span></a></li>`).join('') || '<li class="vazio-li">Nenhum repertório ainda.</li>'}</ul>`
+    : aba === 'todas' ? `${chips}<ul class="lista">${filtrada.map(x => linhaMusica(x)).join('')}</ul>`
+      : `<ul class="lista">${ult.slice(1).map(x => linhaMusica(x)).join('') || '<li class="vazio-li">As músicas que você abrir aparecem aqui.</li>'}</ul>`;
+  return `<div class="duas"><div class="col-a"><a class="foco-card" href="${link(m)}" data-tocar-musica="${esc(m.id)}">
+      <small>${ult[0] ? 'Continuar' : 'Comece por aqui'}</small><b>${esc(m.titulo)}</b>
+      <span>${[esc(m.artista || ''), tomDe(m) ? 'tom ' + esc(tomDe(m)) : ''].filter(Boolean).join(' · ')}</span><i>${ico('tocar')}</i></a></div>
+    <div class="col-b"><div class="chips">${Object.entries(ABAS).map(([k, n]) => `<button class="chip${k === aba ? ' on' : ''}" data-foco-aba="${k}">${n}</button>`).join('')}</div>${corpo}</div></div>`;
+}
+
+/* ---- Compacto ---- */
+const TIPOS = { yt: 'YouTube', vs: 'VS', midi: 'MIDI', inteira: 'Inteiras', sem: 'Sem áudio' };
+const tipoDe = m => (tocaYouTube(m) ? 'yt' : semSom(m) ? 'sem' : ehMidi(m) ? 'midi' : m.pistas.length > 1 ? 'vs' : 'inteira');
+/** linhas baixas: título, cantor, tom e duração; tocar = o toque já põe para tocar (lista ao lado do player) */
+export const listaCompacta = (l, atual, tocar = false) => `<ul class="densa">${l.map(m => `<li><a href="${link(m)}"${tocar ? ` data-tocar-musica="${esc(m.id)}"` : ''}${m.id === atual ? ' class="atual" aria-current="true"' : ''}>
+    <span><b>${esc(m.titulo)}</b>${m.artista ? ` <small>${esc(m.artista)}</small>` : ''}</span>${tomDe(m) ? `<em>${esc(tomDe(m))}</em>` : ''}<small class="d-dur">${semSom(m) ? '<span class="sem">sem áudio</span>' : duracaoDe(m) ? formatarTempo(duracaoDe(m)) : TIPOS[tipoDe(m)]}</small></a></li>`).join('')}</ul>`;
+function compacto({ lista, chips, filtrada, tipo, atual }) {
+  const n = {}; for (const m of lista) n[tipoDe(m)] = (n[tipoDe(m)] || 0) + 1;
+  const t = n[tipo] ? tipo : '', l = filtrada.filter(m => !t || tipoDe(m) === t);
+  return `<div class="chips">${[['', `Tudo ${lista.length}`], ...Object.entries(TIPOS).filter(([k]) => n[k]).map(([k, x]) => [k, `${x} ${n[k]}`])].map(([k, x]) => `<button class="chip${k === t ? ' on' : ''}" data-tipo="${k}">${x}</button>`).join('')}</div>${chips}
+    ${l.length ? listaCompacta(l, atual) : '<p class="ajuda web-st">Nenhuma música com esses filtros.</p>'}`;
+}
+
 export function inicioHtml(layout, d) {
   if (!d.lista.length) return '';
-  return { estudio, roteiro, vitrine }[layout](d);
+  return { estudio, roteiro, vitrine, karaoke, foco, compacto }[layout](d);
 }
