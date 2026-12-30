@@ -20,6 +20,7 @@ const SVG = {
   voltar: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   baixar: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   marcar: '<path d="M6 20V4.5h11l-2.5 4 2.5 4H6"/>',
+  nuvem: '<path d="M7 18.5a4.2 4.2 0 0 1-.4-8.4 5.6 5.6 0 0 1 10.8 1.3 3.6 3.6 0 0 1-.4 7.1z"/>',
   lixo: '<path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7"/>',
   microfone: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
   vozes: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 5.8a3 3 0 0 1 0 5.4M17 14.2a5.5 5.5 0 0 1 3.5 4.8"/>',

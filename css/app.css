@@ -998,3 +998,33 @@ label.bt { flex-direction: row; color: var(--txt); font-size: 15px; }
   .foco-linha .bt-red { display: none; }
   .player .foco-extra .controles { margin: 0 0 6px; }
 }
+
+/* ==================== Minha nuvem (Google Drive) ==================== */
+.convites { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 14px; }
+.convites .vs-convite, [data-layout="compacto"] .convites .vs-convite { margin: 0; }
+.convites[hidden] { display: none; }
+@media (max-width: 639px) {
+  .convites .vs-convite { padding: 10px 12px; gap: 9px; }
+  .convites .vs-ico { width: 34px; height: 34px; font-size: 19px; }
+  .convites .vs-txt { font-size: 14px; line-height: 1.25; }
+  .convites .vs-txt small, .convites .vs-convite i { display: none; }
+}
+.nuvem-cartao { padding: 18px; border-radius: 18px; background: var(--bg-2); border: 1px solid var(--linha); }
+.nuvem-cartao h2 { margin: 0 0 8px; font-size: 19px; }
+.nuvem-cartao p { line-height: 1.5; }
+.nuvem-cartao .campo { width: 100%; }
+.nuvem-cartao .ajuda { margin: 10px 0; }
+.nuvem-cartao .busca .campo { width: auto; flex: 1; min-width: 0; }
+.nuvem-pastas { max-height: 45vh; overflow: auto; margin-bottom: 12px; }
+.nuvem-erro { margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--perigo-fundo); border: 1px solid var(--perigo-borda); line-height: 1.45; }
+.nuvem-estado, .nuvem-conta { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--txt-2); font-size: 13.5px; }
+.nuvem-estado { margin: 0 0 12px; }
+.nuvem-estado span { min-width: 0; overflow-wrap: anywhere; }
+.nuvem-estado .bt, .nuvem-conta .bt { flex: none; }
+.nuvem-conta { margin: 12px 0 6px; min-height: 40px; }
+[data-nv="baixar"] { display: inline-grid; place-items: center; }
+#nv-baixa .fila-atual { margin-top: 12px; }
+.nuvem-dicas { margin: 20px 0 12px; font-size: 14px; color: var(--txt-2); }
+.nuvem-dicas summary { padding: 10px 0; font-weight: 700; cursor: pointer; color: var(--txt); }
+.nuvem-dicas ul { padding-left: 18px; line-height: 1.6; }
+.nuvem-dicas b, .nuvem-dicas .copiavel { color: var(--txt); }
