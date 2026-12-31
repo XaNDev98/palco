@@ -51,6 +51,8 @@ js/app.js                telas, player, formulário, repertórios, modo palco
 js/motor.js              controle do motor de áudio
 js/motor-worklet.js      mixer + tom + velocidade (AudioWorklet)
 js/musica.js             cifras e transposição, letra LRC, YouTube, LRCLIB
+js/letras.js             acha a letra das músicas que estão sem letra
+js/artistas.js           descobre cantor e estilo pelo nome do arquivo e pela pasta (lista de artistas por estilo)
 js/db.js                 banco no aparelho (IndexedDB)
 js/catalogo.js           lista de VS grátis, créditos e licenças
 js/gratis.js             tela VS grátis (download e repertórios por estilo)

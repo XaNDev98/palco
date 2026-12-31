@@ -83,7 +83,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 20; // igual ao número em sw.js
+const VERSAO_APP = 21; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -1096,9 +1096,9 @@ function desenharCorpo() {
     } else {
       c.innerHTML = buscandoLetra.has(m.id) ? '<div class="vazio"><p>Procurando a letra na internet…</p></div>'
         : `<div class="vazio"><p>${m.letraEm ? 'Não achei a letra desta música.' : 'Esta música ainda não tem letra.'}</p>
-          <button class="bt" data-acao="procurar-letra">Procurar ${m.letraEm ? 'de novo' : 'na internet'}</button>
+          <div class="linha-bts"><button class="bt" data-acao="procurar-letra">Procurar ${m.letraEm ? 'de novo' : 'na internet'}</button>
           <a class="bt" href="${esc(buscaGoogle(m))}" target="_blank" rel="noopener">Ver no Google</a>
-          <a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar a letra</a></div>`;
+          <a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar a letra</a></div></div>`;
     }
   } else if (P.aba === 'cifra') {
     if (m.cifra) {

@@ -3,7 +3,9 @@ import { buscarLetras, semAcento } from './musica.js';
 import { acharArtista } from './artistas.js';
 
 const norma = s => semAcento(s).replace(/&/g, ' e ').replace(/[^a-z0-9]+/g, ' ').trim();
-const semParenteses = s => String(s || '').replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/\s+(?:ft\.?|feat\.?|part\.?)\s.*$/i, '').replace(/\s{2,}/g, ' ').trim();
+const semParenteses = s => String(s || '').replace(/\s*[([][^)\]]*[)\]]/g, ' ').replace(/\s+(?:ft\.?|feat\.?|part\.?)\s.*$/i, '')
+  .replace(/^\s*(?:karaok[eê]|play ?back)\s+(?=\S)/i, '').replace(/(\S\s+\S.*)\s+\d$/, '$1') /* “Inventor De Amores 2”: segunda cópia do arquivo */
+  .replace(/\s{2,}/g, ' ').trim();
 const VAZIAS = new Set(['the', 'and', 'dos', 'das', 'banda', 'grupo', 'padre', 'com', 'los', 'las']);
 const doCantor = s => norma(s).split(' ').filter(p => p.length > 2 && !VAZIAS.has(p));
 
@@ -37,7 +39,7 @@ export async function acharLetra({ titulo, artista = '', dur = 0 }) {
   if (!a) { const x = acharArtista(t); if (x && x.titulo !== t) { t = x.titulo; a = x.artista; } }
   const um = async (tt, aa, soTitulo) => { const x = escolher(await buscarLetras(tt, soTitulo ? '' : aa), tt, aa, dur); return x && { ...x, cantor: aa || x.artista }; };
   let x = await um(t, a);
-  if (!x && a) { x = await um(a, t); if (x && doCantor(x.artista).some(p => doCantor(t).includes(p))) x.trocado = true; else x = null; }
+  if (!x && a) { x = await um(a, t); if (x && doCantor(x.artista).some(p => doCantor(t).includes(p))) x = { ...x, titulo: a, trocado: true }; else x = null; }
   if (!x && a) x = await um(t, a, true);
   return x;
 }
