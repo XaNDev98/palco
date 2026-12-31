@@ -1060,7 +1060,7 @@ function desenharCorpo() {
     }
   } else if (P.aba === 'video') {
     c.innerHTML = m.youtube
-      ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${esc(m.youtube)}?rel=0" title="Vídeo de referência" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe></div>
+      ? `<div class="video"><iframe src="https://www.youtube.com/embed/${esc(m.youtube)}?rel=0" title="Vídeo de referência" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe></div>
          <p class="dica">Vídeo de referência, tocado pelo próprio YouTube. A banda do Palco toca só as pistas que você guardou.</p>`
       : `<div class="vazio"><p>Sem vídeo de referência.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar link do YouTube</a></div>`;
   }
