@@ -202,16 +202,22 @@ export function separarTitulo(titulo, canal = '') {
 
 /* ---------------- letras (LRCLIB — lrclib.net, base aberta) ---------------- */
 const LRCLIB = 'https://lrclib.net/api';
+/** a base é gratuita e recusa muitos pedidos seguidos: espera e tenta de novo; se continuar, avisa (não é “não achei”) */
+async function pedirLetras(q) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(`${LRCLIB}/search?${q}`);
+    if (r.ok) return r.json();
+    if (r.status !== 429 && r.status < 500) return [];
+    if (i >= 3) throw new Error('A base de letras está ocupada. Tente de novo daqui a pouco.');
+    await new Promise(f => setTimeout(f, 1500 * (i + 1)));
+  }
+}
 export async function buscarLetras(titulo, artista) {
   const q = new URLSearchParams();
   if (artista) { q.set('track_name', titulo); q.set('artist_name', artista); }
   else q.set('q', titulo);
-  let r = await fetch(`${LRCLIB}/search?${q}`);
-  let l = r.ok ? await r.json() : [];
-  if (!l.length && artista) {
-    r = await fetch(`${LRCLIB}/search?q=${encodeURIComponent(titulo + ' ' + artista)}`);
-    l = r.ok ? await r.json() : [];
-  }
+  let l = await pedirLetras(q);
+  if (!l.length && artista) l = await pedirLetras(new URLSearchParams({ q: titulo + ' ' + artista }));
   return l.filter(x => !x.instrumental && (x.syncedLyrics || x.plainLyrics))
     .sort((a, b) => (b.syncedLyrics ? 1 : 0) - (a.syncedLyrics ? 1 : 0))
     .slice(0, 12)
@@ -353,7 +359,7 @@ export function ligarGrupos(grupos, lista) {
 
 export const ICONES = { midi: '🎹', voz: '🎤', coro: '👥', bateria: '🥁', baixo: '🎸', violao: '🪕', guitarra: '🎸', teclado: '🎹', sanfona: '🪗', metais: '🎺', cordas: '🎻', click: '⏱', guia: '📣', outro: '🎵', mix: '🎶', resto: '🎼' };
 
-export const ESTILOS = ['Gospel', 'Católica', 'Sertanejo', 'Pagode', 'Samba', 'MPB / Pop Rock', 'Forró', 'Arrocha', 'Piseiro', 'Seresta', 'Axé', 'Internacional', 'São João', 'Brega', 'Romântico', 'Modão', 'Rock', 'Pop', 'Blues / Soul', 'Instrumental', 'Eletrônica', 'Reggae', 'Outros'];
+export const ESTILOS = ['Gospel', 'Católica', 'Sertanejo', 'Pagode', 'Samba', 'MPB / Pop Rock', 'Forró', 'Arrocha', 'Piseiro', 'Seresta', 'Axé', 'Internacional', 'São João', 'Brega', 'Romântico', 'Modão', 'Rock', 'Pop', 'Blues / Soul', 'Instrumental', 'Eletrônica', 'Reggae', 'Bossa Nova', 'Infantil', 'Natal', 'Festas', 'Hinos', 'Clássica', 'Filmes e séries', 'Outros'];
 
 export const formatarTempo = s => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
 export const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

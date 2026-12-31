@@ -17,7 +17,8 @@ import { abrirYouTube, fecharYouTube, avisoNoVideo, VELOCIDADES } from './youtub
 import { chaveYouTube, testarChave, buscarNoYouTube } from './busca-youtube.js';
 import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml, listaCompacta } from './inicio.js';
 import { fila, quemTxt, inicial, arrastavel } from './fila.js';
-import { telaNuvem, conviteNuvem, itemNuvem, buscarNaNuvem, gruposDaNuvem, baixarGrupo, garantirAcesso, separarNome, prepararNuvem, atualizarSePreciso, baixandoNuvem } from './nuvem.js';
+import { acharLetra, buscaGoogle } from './letras.js';
+import { telaNuvem, conviteNuvem, itemNuvem, linhaArtista, artistasNaNuvem, buscarNaNuvem, gruposDaNuvem, baixarGrupo, garantirAcesso, separarNome, prepararNuvem, atualizarSePreciso, baixandoNuvem } from './nuvem.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -82,7 +83,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 19; // igual ao número em sw.js
+const VERSAO_APP = 20; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -291,7 +292,7 @@ async function tocarPausar() {
   if (semSom(P.musica)) { aviso('Esta música ainda não tem áudio. Escolha um arquivo ou um vídeo do YouTube.', 3500); return; }
   if (motor.estado.tocando || motor.estado.contagem) { motor.pausar(); motor.estado.contagem = 0; atualizarTransporte(); return; }
   const cont = !motor.externo && prefs.get('contagem', true) && motor.estado.pos < 0.3 ? prefs.get('batidas', 4) : 0;
-  await motor.tocar({ contagem: cont, batida: batidaSeg() });
+  await motor.tocar({ contagem: cont, batida: batidaSeg(), som: prefs.get('contagemSom', false) });
   manterTelaAcesa(true);
   atualizarTransporte();
 }
@@ -499,7 +500,7 @@ const rotas = [
   [/^#\/palco\/(.+)$/, telaPalco],
   [/^#\/ajustes$/, telaAjustes],
   [/^#\/biblioteca$/, telaBiblioteca],
-  [/^#\/nuvem$/, async () => { saindo = await telaNuvem({ tela, aviso, confirmar, trazer: trazerDaNuvem, abrir: abrirDaNuvem }); }],
+  [/^#\/nuvem(?:\/.*)?$/, async () => { saindo = await telaNuvem({ tela, aviso, confirmar, trazer: trazerDaNuvem, abrir: abrirDaNuvem }); }],
   [/^#\/gratis$/, async () => { saindo = await telaGratis({ tela, aviso, confirmar }); }],
 ];
 let saindo = null;
@@ -655,7 +656,9 @@ async function telaMusicas() {
     const el = $('#nuvem'); if (!el || q.value.trim() !== texto) return;
     const tem = new Set(lista.filter(m => m.nuvem && m.pistas.length).map(m => m.nuvem));
     nuv = achadas.filter(g => !tem.has(g.chave));
-    el.innerHTML = nuv.length ? `<ul class="lista"><li class="sec">Na sua nuvem</li>${nuv.slice(0, 12).map((g, i) => itemNuvem(g, `data-abrir-nuvem="${i}"`, btIncluir('n:' + i, false))).join('')}</ul>${nuv.length > 12 ? `<a class="link yt-mais" href="#/nuvem">Ver todas na nuvem (${nuv.length}) ›</a>` : ''}` : '';
+    const cantores = texto && !idYouTube(texto) ? (await artistasNaNuvem(texto)).slice(0, 3) : [];
+    if (q.value.trim() !== texto) return;
+    el.innerHTML = nuv.length ? `<ul class="lista"><li class="sec">Na sua nuvem</li>${cantores.map(linhaArtista).join('')}${nuv.slice(0, 12).map((g, i) => itemNuvem(g, `data-abrir-nuvem="${i}"`, btIncluir('n:' + i, false))).join('')}</ul>${nuv.length > 12 ? `<a class="link yt-mais" href="#/nuvem">Ver todas na nuvem (${nuv.length}) ›</a>` : ''}` : '';
   };
   const porNaLista = m => { const k = lista.findIndex(y => y.id === m.id); if (k < 0) lista.push(m); else lista[k] = m; lista.sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt')); };
   const pintarWeb = () => {
@@ -954,6 +957,49 @@ async function trazerDaInternet(x) {
   return m;
 }
 
+/* ---------------- letras que faltam ---------------- */
+const buscandoLetra = new Set();
+const semLetra = m => !m.lrc && !m.letra && !!m.titulo;
+/** procura a letra da música e guarda; devolve true se achou, false se não existe e null se a base não respondeu */
+async function completarLetra(m) {
+  if (!semLetra(m) || buscandoLetra.has(m.id)) return false;
+  const naTela = () => P.musica && P.musica.id === m.id && location.hash === '#/m/' + encodeURIComponent(m.id) && P.aba === 'letra';
+  buscandoLetra.add(m.id); if (naTela()) desenharCorpo();
+  let x = null, falhou = false;
+  try { x = await acharLetra({ titulo: m.titulo, artista: m.artista, dur: P.musica && P.musica.id === m.id && !motor.externo ? motor.estado.dur : 0 }); } catch { falhou = true; }
+  buscandoLetra.delete(m.id);
+  const alvo = P.musica && P.musica.id === m.id ? P.musica : await musicas.pegar(m.id); // pode ter mudado enquanto procurava
+  if (alvo && semLetra(alvo) && !falhou) {
+    alvo.letraEm = Date.now();
+    if (x) {
+      alvo.lrc = x.lrc; alvo.letra = x.lrc ? lerLRC(x.lrc).map(l => l.txt).join('\n') : x.texto;
+      if (x.trocado) { alvo.titulo = x.titulo; alvo.artista = x.artista; } else if (!alvo.artista && x.cantor) alvo.artista = x.cantor;
+    }
+    await musicas.salvar(alvo);
+    if (P.musica === alvo) P.linhas = lerLRC(alvo.lrc);
+  }
+  if (naTela()) desenharCorpo();
+  return falhou ? null : !!x;
+}
+/** ao abrir uma música sem letra, procura sozinho (e não insiste antes de uma semana) */
+const letraAoAbrir = m => { if (semLetra(m) && navigator.onLine && Date.now() - (m.letraEm || 0) > 7 * 864e5) completarLetra(m); };
+const LETRAS = { rodando: false, n: 0, de: 0, achou: 0 };
+async function completarLetras(aoMudar) {
+  if (LETRAS.rodando) return;
+  const l = (await musicas.todas()).filter(semLetra);
+  Object.assign(LETRAS, { rodando: true, n: 0, de: l.length, achou: 0 });
+  for (const m of l) {
+    if (!navigator.onLine) break;
+    LETRAS.n++; aoMudar();
+    const r = await completarLetra(m);
+    if (r === null) { LETRAS.rodando = false; aoMudar(true); aviso(`${LETRAS.achou} letras encontradas. A base de letras está ocupada: continue daqui a pouco.`, 6000); return; }
+    if (r) LETRAS.achou++;
+    await new Promise(f => setTimeout(f, 900)); // sem pressa: a base de letras é gratuita
+  }
+  LETRAS.rodando = false; aoMudar(true);
+  aviso(LETRAS.achou ? `${LETRAS.achou} ${LETRAS.achou === 1 ? 'letra encontrada' : 'letras encontradas'}.` : 'Não achei letras novas.', 4000);
+}
+
 async function criarDemonstracao() {
   const j = janela(`<h3>Preparando a demonstração</h3><p class="j-txt" id="dstatus">Gravando…</p><div class="progresso"><i style="width:30%"></i></div>`, { fechavel: false });
   try {
@@ -979,7 +1025,7 @@ async function telaPlayer(id) {
   const abas = abasDoPlayer(m);
   P.aba = prefs.get('aba', 'letra');
   if (!abas.includes(P.aba)) P.aba = 'letra';
-  const volta = P.rep ? P.rep.volta || '#/r/' + encodeURIComponent(P.rep.id) : '#/';
+  const volta = P.rep ? P.rep.volta || '#/r/' + encodeURIComponent(P.rep.id) : P.daNuvem && P.daNuvem.id === id ? P.daNuvem.volta : '#/';
   const lay = layoutAtual(), item = P.rep && P.rep.itens ? P.rep.itens[P.rep.i] : '', quem = item ? P.rep.cantores[P.rep.i] : '';
   let aoLado = '';
   if (lay === 'compacto') {
@@ -1027,6 +1073,7 @@ async function telaPlayer(id) {
   };
   if (P.tocarAoAbrir === id && !semSom(m) && !motor.estado.tocando) tocarPausar();
   P.tocarAoAbrir = null;
+  letraAoAbrir(P.musica);
 }
 
 function desenharCorpo() {
@@ -1047,7 +1094,11 @@ function desenharCorpo() {
       c.innerHTML = `<div class="letra-livre" style="--fs:${P.aj.fonte}">${esc(m.letra).replace(/\n/g, '<br>')}</div>
         <div class="dica">A letra ainda não acompanha a música. <button class="link" data-acao="sincronizar">Sincronizar agora</button></div>`;
     } else {
-      c.innerHTML = `<div class="vazio"><p>Esta música ainda não tem letra.</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Adicionar letra</a></div>`;
+      c.innerHTML = buscandoLetra.has(m.id) ? '<div class="vazio"><p>Procurando a letra na internet…</p></div>'
+        : `<div class="vazio"><p>${m.letraEm ? 'Não achei a letra desta música.' : 'Esta música ainda não tem letra.'}</p>
+          <button class="bt" data-acao="procurar-letra">Procurar ${m.letraEm ? 'de novo' : 'na internet'}</button>
+          <a class="bt" href="${esc(buscaGoogle(m))}" target="_blank" rel="noopener">Ver no Google</a>
+          <a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Colar a letra</a></div>`;
     }
   } else if (P.aba === 'cifra') {
     if (m.cifra) {
@@ -1289,6 +1340,7 @@ async function cliquePlayer(e) {
       desenharCorpo(); desenharDock(); aviso('Letra no tempo do vídeo.');
       break;
     }
+    case 'procurar-letra': if (!navigator.onLine) aviso('Sem internet agora.'); else { const r = await completarLetra(m); if (!r) aviso(r === null ? 'A base de letras não respondeu. Tente de novo daqui a pouco.' : 'Não achei a letra. Confira o título e o cantor em Editar.', 4500); } break;
     case 'letra-certa': aj.acertada = true; salvarAjustes(); desenharCorpo(); break;
     case 'yt-trocar': janelaVideo(m); break;
     case 'vel':
@@ -1794,7 +1846,7 @@ async function guardarGrupo(g, k = 0) {
   let info = null, blobs = null;
   if (g.modo === 'midi') info = await lerMidi(g.arquivos[0].blob);
   else { blobs = []; for (const a of g.arquivos) blobs.push(await soSom(a)); }
-  let m = g.alvo === 'nova' ? await musicaDoNome(g.nome) : await musicas.pegar(g.alvo);
+  let m = g.alvo === 'nova' ? await musicaDoNome(g.nome, g.dica) : await musicas.pegar(g.alvo);
   if (!m) return null;
   const nomes = g.alvo === 'nova' ? new Set((await musicas.todas()).filter(x => x.id !== m.id).map(x => x.titulo)) : new Set();
   if (m.pistas.length) nomes.add(m.titulo);
@@ -1836,7 +1888,7 @@ async function trazerDaNuvem(g, opcoes) {
     if (gs.length > 1 && (new Set(sons.map(a => a.caminho.split('/').slice(0, -1).join('/'))).size > 1 || arquivos.every(a => a.tipo === 'outro'))) throw new Error('o ZIP tem várias músicas; no Drive, deixe um ZIP por música');
     modo = arquivos.length > 1 ? 'vs' : 'unico';
   }
-  const gr = { nome: g.nome, arquivos, modo };
+  const gr = { nome: g.nome, arquivos, modo, dica: g.artista ? { titulo: g.titulo, artista: g.artista } : null };
   ligarGrupos([gr], todas.filter(semSom)); // uma música esperando áudio recebe este
   const m = await guardarGrupo(gr);
   const partes = await separarNome(g.nome); // a letra não foi achada: vale o nome do arquivo
@@ -1871,12 +1923,22 @@ async function abrirDaNuvem(g, incluir) {
   const m = await baixarComJanela(g); if (!m) return;
   if (incluir) { const i = await incluir(m), rep = await repertorioAlvo(false); if (rep) P.rep = { id: rep.id, musicas: rep.musicas.slice(), i, volta: '#/' }; }
   else P.rep = null;
+  P.daNuvem = location.hash.startsWith('#/nuvem') ? { id: m.id, volta: location.hash } : null; // o Voltar do player leva à mesma pasta
   P.tocarAoAbrir = m.id;
   location.hash = '#/m/' + encodeURIComponent(m.id);
 }
 
 /** cria a música a partir do nome do arquivo, com título, cantor e letra da LRCLIB quando achar */
-async function musicaDoNome(nome) {
+async function musicaDoNome(nome, dica) {
+  const nova = async (titulo, artista) => {
+    const m = { id: uid('m-'), criado: Date.now(), titulo, artista, estilo: '', tom: '', bpm: 0, youtube: '', capa: '', lrc: '', letra: '', cifra: '', pistas: [], ajustes: {} };
+    await musicas.salvar(m);
+    return m;
+  };
+  if (dica) { // a nuvem já sabe quem é o cantor
+    try { const x = await acharLetra(dica); if (x && !x.trocado) return trazerDaInternet({ titulo: x.titulo, artista: dica.artista, lrc: x.lrc, texto: x.texto }); } catch { }
+    return nova(dica.titulo, dica.artista);
+  }
   try {
     const pal = new Set(palavras(nome));
     const l = await buscarLetras(nome.replace(/\s[-–—]\s/g, ' '));
@@ -1884,9 +1946,7 @@ async function musicaDoNome(nome) {
     const x = l.find(y => cabe(y) && palavras(y.artista).some(w => pal.has(w))) || l.find(y => cabe(y) && y.lrc);
     if (x) return trazerDaInternet({ titulo: x.titulo, artista: x.artista, lrc: x.lrc, texto: x.texto });
   } catch { }
-  const m = { id: uid('m-'), criado: Date.now(), titulo: nome, artista: '', estilo: '', tom: '', bpm: 0, youtube: '', capa: '', lrc: '', letra: '', cifra: '', pistas: [], ajustes: {} };
-  await musicas.salvar(m);
-  return m;
+  return nova(nome, '');
 }
 
 function descreverAudio(m) {
@@ -1940,7 +2000,10 @@ async function telaBiblioteca() {
     const midis = todas.filter(ehMidi);
     const com = todas.filter(m => m.pistas.length && !m.fila && !ehMidi(m));
     const esperando = fila.filter(naFila).length;
+    const mudas = todas.filter(semLetra);
     box.innerHTML = `
+      ${mudas.length || LETRAS.rodando ? `<h2 class="sec-tit">Sem letra <small>${mudas.length}</small></h2>
+        <div class="linha-bts"><button class="bt bt-pri" data-acao="letras" ${LETRAS.rodando ? 'disabled' : ''}>${LETRAS.rodando ? `Procurando ${LETRAS.n} de ${LETRAS.de}…` : 'Procurar as letras na internet'}</button></div>` : ''}
       ${fila.length ? `<h2 class="sec-tit">Fila da IA <small>${fila.length}</small></h2>
         <ul class="lista">${fila.map(m => linha(m, m.fila.estado === 'erro'
           ? `<button class="bt bt-peq" data-acao="tentar" data-id="${esc(m.id)}" title="${esc(m.fila.erro || '')}">Tentar de novo</button><button class="bt-ic" data-acao="inteira" data-id="${esc(m.id)}" aria-label="Deixar inteira, sem separar">✕</button>`
@@ -2092,6 +2155,7 @@ async function telaBiblioteca() {
     else if (a === 'guardar') guardar();
     else if (a === 'rodar-fila') { if (await podeRodarIA()) rodarFila(); }
     else if (a === 'parar-fila') pararFila();
+    else if (a === 'letras') { if (!navigator.onLine) aviso('Sem internet agora.'); else completarLetras(fim => { const x = $('[data-acao=letras]'); if (fim) desenharListas(); else if (x) { x.disabled = true; x.textContent = `Procurando ${LETRAS.n} de ${LETRAS.de}…`; } }); }
     else if (a === 'preparar-midis') { await prepararVarios((await musicas.todas()).filter(ehMidi).map(m => m.id)); desenharListas(); }
     else if (a === 'todas') { for (const g of grupos) if (soltoDe(g)) g.modo = b.dataset.modo; desenharRevisao(); }
     else if (a === 'tentar' || a === 'inteira') {
@@ -2370,7 +2434,8 @@ async function telaAjustes() {
         <p class="ajuda">Muda a tela inicial e o player. As músicas, os repertórios e os ajustes são os mesmos em todos. Dá para trocar também pelo botão de layout no topo do início e do player.</p>
       </section>
       <section><h2>No palco</h2>
-        <label class="sw"><span>Contagem antes de entrar<small>Cliques no andamento da música (BPM) antes de começar.</small></span><input type="checkbox" data-pref="contagem" ${prefs.get('contagem', true) ? 'checked' : ''}></label>
+        <label class="sw"><span>Contagem antes de entrar<small>Os números aparecem na tela, no andamento da música, antes de começar.</small></span><input type="checkbox" data-pref="contagem" ${prefs.get('contagem', true) ? 'checked' : ''}></label>
+        <label class="sw"><span>Som na contagem<small>Um clique em cada número. Desligado, a contagem é silenciosa.</small></span><input type="checkbox" data-pref="contagemSom" ${prefs.get('contagemSom', false) ? 'checked' : ''}></label>
         <label class="sw"><span>Batidas da contagem</span><select class="campo curto" data-pref="batidas">${[2, 3, 4, 8].map(n => `<option ${prefs.get('batidas', 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label class="sw"><span>Seguir o repertório sozinho<small>Ao terminar, começa a próxima música.</small></span><input type="checkbox" data-pref="seguir" ${prefs.get('seguir', false) ? 'checked' : ''}></label>
         <label class="sw"><span>Rolar a cifra com a música</span><input type="checkbox" data-pref="rolarCifra" ${prefs.get('rolarCifra', true) ? 'checked' : ''}></label>

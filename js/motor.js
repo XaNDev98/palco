@@ -87,7 +87,7 @@ export const motor = {
     if (externo) { externo.tocar(); return; }
     await iniciar();
     if (ctx.state !== 'running') await ctx.resume();
-    node.port.postMessage({ type: 'play', countIn: opc.contagem || 0, beatSec: opc.batida || 0 });
+    node.port.postMessage({ type: 'play', countIn: opc.contagem || 0, beatSec: opc.batida || 0, som: !!opc.som });
     estado.tocando = true;
   },
   pausar() {

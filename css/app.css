@@ -1028,3 +1028,14 @@ label.bt { flex-direction: row; color: var(--txt); font-size: 15px; }
 .nuvem-dicas summary { padding: 10px 0; font-weight: 700; cursor: pointer; color: var(--txt); }
 .nuvem-dicas ul { padding-left: 18px; line-height: 1.6; }
 .nuvem-dicas b, .nuvem-dicas .copiavel { color: var(--txt); }
+
+/* nuvem: músicas, artistas e estilos */
+.nuvem-abas { margin: 0 0 12px; }
+.nuvem-abas a { flex: 1; display: grid; place-items: center; min-height: 40px; border-radius: 10px; color: var(--txt-2); font-weight: 700; font-size: 14px; text-decoration: none; border: 1px solid transparent; }
+.nuvem-abas a.on { background: var(--acento); color: var(--sobre-acento); }
+.nuvem-az { display: flex; gap: 4px; overflow-x: auto; margin: 10px 0 0; scrollbar-width: none; }
+.nuvem-az:empty { display: none; }
+.nuvem-az button { flex: 1 0 34px; height: 38px; border: 0; border-radius: 10px; background: var(--bg-2); color: var(--txt-2); font-weight: 700; font-size: 14px; }
+.nuvem-az button.on { background: var(--acento); color: var(--sobre-acento); }
+.item .seta { font-style: normal; font-size: 22px; color: var(--txt-3); padding: 0 8px; margin-left: auto; }
+.vazio .bt { margin: 4px; }

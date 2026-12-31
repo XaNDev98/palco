@@ -57,7 +57,7 @@ class PalcoMotor extends AudioWorkletProcessor {
         this.resetStretch();
         if (m.countIn && m.beatSec > 0) {
           const beatLen = Math.round(m.beatSec * sampleRate);
-          this.count = { left: beatLen * m.countIn, beatLen, n: m.countIn, t: 0 };
+          this.count = { left: beatLen * m.countIn, beatLen, n: m.countIn, t: 0, som: m.som };
           this.port.postMessage({ type: 'count', beat: 1, of: m.countIn });
         }
         this.playing = true;
@@ -221,7 +221,7 @@ class PalcoMotor extends AudioWorkletProcessor {
       if (inBeat === 0 && beat > 0 && beat < c.n) this.port.postMessage({ type: 'count', beat: beat + 1, of: c.n });
       const sec = inBeat / sampleRate;
       const f = beat === 0 ? 1600 : 1100;
-      const v = sec < 0.06 ? Math.sin(2 * Math.PI * f * sec) * Math.exp(-sec * 70) * 0.6 : 0;
+      const v = c.som && sec < 0.06 ? Math.sin(2 * Math.PI * f * sec) * Math.exp(-sec * 70) * 0.6 : 0;
       L[i] = v; R[i] = v;
       c.t++;
       if (c.t >= c.left) {

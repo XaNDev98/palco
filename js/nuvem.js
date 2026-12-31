@@ -6,6 +6,7 @@
 import { agruparArquivos, EXT_AUDIO, ESTILOS, semAcento, limparNome, esc } from './musica.js';
 import { EXT_MIDI } from './midi.js';
 import { ico, capaHtml } from './visual.js';
+import { classificar, ULTIMOS } from './artistas.js';
 import { musicas } from './db.js';
 
 /** ID do cliente OAuth do Palco (não é segredo: só funciona nos endereços liberados no Google) */
@@ -159,17 +160,39 @@ export async function gruposDaNuvem() {
       chave: l.map(a => a.id).sort()[0], nome: g.nome, arquivos: l, tam: l.reduce((s, a) => s + a.tam, 0),
       modo: g.modo === 'ia' ? 'unico' : g.modo, // toca na hora; para separar com IA, a pessoa escolhe depois
       dir: (l.length > 1 && limparNome(pastas[pastas.length - 1] || '') === g.nome ? pastas.slice(0, -1) : pastas).join(' › '), estilo: pastas.map(p => estilos.get(semAcento(p).trim())).find(Boolean) || '',
-      nomeBusca: semAcento(g.nome), busca: semAcento(g.nome + ' ' + pastas.join(' ')),
+      nomeBusca: semAcento(g.nome), pastas: pastas.join(' '),
     };
-  }).sort((a, b) => ORDEM.compare(a.nome, b.nome) || a.dir.length - b.dir.length || (a.chave < b.chave ? -1 : 1))
+  }).sort((a, b) => a.dir.length - b.dir.length || (a.chave < b.chave ? -1 : 1))
     .filter(g => { // o mesmo arquivo copiado em duas pastas aparece uma vez só
       if (g.arquivos.length > 1 || !g.tam) return true;
       const k = g.nomeBusca + '|' + g.modo + '|' + g.tam;
       return !vistos.has(k) && !!vistos.add(k);
     });
+  classificar(GRUPOS); // cantor, título e estilo pelo nome e pela pasta
+  for (const g of GRUPOS) { g.nomeArtista = g.nomeBusca + ' ' + semAcento(g.artista); g.busca = semAcento(`${g.nome} ${g.artista} ${g.grupo} ${g.pastas}`); g.letra = letraDe(g.titulo); }
+  GRUPOS.sort((a, b) => (a.letra === '#') - (b.letra === '#') || ORDEM.compare(a.titulo, b.titulo) || ORDEM.compare(a.artista, b.artista));
   return GRUPOS;
 }
-const ORDEM = new Intl.Collator('pt');
+const ORDEM = new Intl.Collator('pt', { ignorePunctuation: true, numeric: true });
+/** a letra inicial, para o índice de A a Z */
+const letraDe = s => { const c = semAcento(s).replace(/^[^a-z0-9]+/, '')[0] || '#'; return /[a-z]/.test(c) ? c.toUpperCase() : '#'; };
+
+/** os cantores de uma lista de músicas, em ordem alfabética: [{nome, n, letra, grupos}] */
+function cantoresDe(l) {
+  const m = new Map();
+  for (const g of l) if (g.artista) {
+    if (!m.has(g.artista)) m.set(g.artista, { nome: g.artista, n: 0, letra: letraDe(g.artista), estilos: {} });
+    const a = m.get(g.artista); a.n++; a.estilos[g.grupo] = (a.estilos[g.grupo] || 0) + 1;
+  }
+  return [...m.values()].sort((a, b) => (a.letra === '#') - (b.letra === '#') || ORDEM.compare(a.nome, b.nome));
+}
+let CANTORES = null, CANTORES_DE = null;
+async function cantores() { const g = await gruposDaNuvem(); if (CANTORES_DE !== g) { CANTORES = cantoresDe(g); CANTORES_DE = g; } return CANTORES; }
+/** cantores da nuvem com esse texto no nome */
+export async function artistasNaNuvem(texto) {
+  const t = semAcento(texto).split(/[^a-z0-9]+/).filter(Boolean);
+  return t.length && t.join('').length > 1 ? (await cantores()).filter(a => { const n = semAcento(a.nome); return t.every(x => n.includes(x)); }) : [];
+}
 /** “A - B”: quem é o cantor? O nome que se repete em mais músicas da pasta; no empate, o primeiro */
 export async function separarNome(nome) {
   const s = nome.split(/\s+[-–—]\s+/).map(x => x.trim()).filter(Boolean);
@@ -183,7 +206,7 @@ export async function buscarNaNuvem(texto) {
   const t = semAcento(texto).split(/[^a-z0-9]+/).filter(Boolean);
   if (!t.length) return [];
   // primeiro o que tem o texto no nome, com as gravações antes dos MIDIs
-  const nota = g => (t.every(x => g.nomeBusca.includes(x)) ? 0 : 4) + (g.modo === 'midi' ? 2 : 0) + (g.nomeBusca.startsWith(t.join(' ')) ? 0 : 1);
+  const nota = g => (t.every(x => g.nomeArtista.includes(x)) ? 0 : 4) + (g.modo === 'midi' ? 2 : 0) + (g.nomeBusca.startsWith(t.join(' ')) ? 0 : 1);
   return (await gruposDaNuvem()).filter(g => t.every(x => g.busca.includes(x))).map(g => [nota(g), g]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
 }
 
@@ -208,8 +231,12 @@ export async function baixarGrupo(g, { sinal, progresso = () => { } } = {}) {
 /* ---------------- partes da tela ---------------- */
 const mb = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1000)) + ' KB';
 const formato = g => g.modo === 'midi' ? 'MIDI' : g.modo === 'zip' ? 'ZIP' : g.arquivos.length > 1 ? `VS · ${g.arquivos.length} pistas` : g.arquivos[0].nome.split('.').pop().toUpperCase();
-export const itemNuvem = (g, attr, botao = '') => `<li class="item-linha"><button class="item" ${attr}>${capaHtml({ titulo: g.nome })}
-  <span class="item-txt"><b>${esc(g.nome)}</b><small>${formato(g)}${g.tam ? ' · ' + mb(g.tam) : ''}${g.modo === 'unico' && g.tam && g.tam < 1e5 ? ' · parece incompleto' : ''}${g.dir ? ' · ' + esc(g.dir) : ''}</small></span></button>${botao}</li>`;
+const nMusicas = n => `${n.toLocaleString('pt-BR')} ${n === 1 ? 'música' : 'músicas'}`;
+const linhaPasta = (href, nome, sub) => `<li class="item-linha"><a class="item" href="${href}">${capaHtml({ titulo: nome })}<span class="item-txt"><b>${esc(nome)}</b><small>${esc(sub)}</small></span><i class="seta" aria-hidden="true">›</i></a></li>`;
+const estiloDe = a => Object.entries(a.estilos).sort((x, y) => y[1] - x[1])[0][0];
+export const linhaArtista = a => linhaPasta('#/nuvem/artista/' + encodeURIComponent(a.nome), a.nome, `Artista · ${nMusicas(a.n)}${ULTIMOS.includes(estiloDe(a)) ? '' : ' · ' + estiloDe(a)}`);
+export const itemNuvem = (g, attr, botao = '') => `<li class="item-linha"><button class="item" ${attr}>${capaHtml({ titulo: g.titulo })}
+  <span class="item-txt"><b>${esc(g.titulo)}</b><small>${g.artista ? esc(g.artista) + ' · ' : ''}${formato(g)}${g.tam ? ' · ' + mb(g.tam) : ''}${g.modo === 'unico' && g.tam && g.tam < 1e5 ? ' · parece incompleto' : ''}${g.dir ? ' · ' + esc(g.dir.split(' › ').pop()) : ''}</small></span></button>${botao}</li>`;
 export const conviteNuvem = () => `<a class="vs-convite" href="#/nuvem"><span class="vs-ico">${ico('nuvem')}</span><span class="vs-txt"><b>Minha nuvem</b><small>${nuvemLigada() ? 'Suas músicas no Google Drive' : 'Ligar uma pasta do Google Drive'}</small></span><i>›</i></a>`;
 
 /* ---------------- baixar várias ---------------- */
@@ -234,10 +261,18 @@ async function baixarVarias(lista, trazer, aviso) {
 }
 
 /* ---------------- tela Minha nuvem ---------------- */
+const SEM_ARTISTA = '~';
+const VISTAS = new Map(); // busca, letra e rolagem de cada lista, para voltar ao mesmo lugar
+let ANTES = ''; // a tela de onde a pessoa veio
+addEventListener('hashchange', e => { ANTES = new URL(e.oldURL).hash || '#/'; });
 const MUITAS = 300; // acima disso não oferece “baixar todas”: encheria o aparelho
 export async function telaNuvem({ tela, aviso, confirmar, trazer, abrir }) {
   const $ = s => tela.querySelector(s);
-  let busca = '', mostrar = 60, ocupada = '', erro = '', pastas = null, viva = true;
+  const aqui = location.hash, [, tipo = 'musicas', cru = ''] = aqui.slice(2).split('/'), pasta = cru ? decodeURIComponent(cru) : '';
+  const v = VISTAS.get(aqui) || {};
+  let busca = v.busca || '', letra = v.letra || '', mostrar = v.mostrar || 60, ocupada = '', erro = '', pastas = null, viva = true;
+  const nomePasta = pasta === SEM_ARTISTA ? 'Sem artista' : pasta;
+  const volta = !pasta ? '#/biblioteca' : ANTES !== aqui && /^#\/(?:nuvem|$)/.test(ANTES) ? ANTES : v.volta || `#/nuvem/${tipo}s`;
   prepararNuvem();
 
   const passos = () => `<div class="nuvem-cartao"><h2>Ligar o Google Drive</h2>
@@ -270,34 +305,59 @@ export async function telaNuvem({ tela, aviso, confirmar, trazer, abrir }) {
       <div class="progresso"><i style="width:${((BAIXA.n - 1) / BAIXA.de * 100).toFixed(0)}%"></i></div><button class="bt bt-peq" data-nv="parar">Parar</button></div>`;
   };
   const noApp = async () => new Map((await musicas.todas()).filter(m => m.nuvem && m.pistas.length).map(m => [m.nuvem, m]));
-  const filtrados = () => busca.trim() ? buscarNaNuvem(busca) : gruposDaNuvem();
+  const naPasta = g => !pasta || (tipo === 'estilo' ? g.grupo === pasta : pasta === SEM_ARTISTA ? !g.artista : g.artista === pasta);
+  const filtrados = async () => (await (busca.trim() ? buscarNaNuvem(busca) : gruposDaNuvem())).filter(naPasta);
+  /** o que a lista mostra: {pastas: [html], titulo, musicas, letras} */
+  const conteudo = async () => {
+    const t = busca.trim(), l = await filtrados(), daLetra = x => !letra || x.letra === letra;
+    const azDe = (...ls) => [...new Set(ls.flat().map(x => x.letra))].sort((a, b) => (a === '#') - (b === '#') || (a < b ? -1 : 1));
+    if (tipo === 'artistas') {
+      const c = t ? await artistasNaNuvem(t) : await cantores(), sem = t ? 0 : l.filter(g => !g.artista).length;
+      return { linhas: [...c.filter(daLetra).map(a => () => linhaArtista(a)), ...(sem && !letra ? [() => linhaPasta('#/nuvem/artista/' + SEM_ARTISTA, 'Sem artista', nMusicas(sem) + ' em que o nome do arquivo não diz quem canta')] : [])], musicas: [], az: azDe(c), conta: `${c.length.toLocaleString('pt-BR')} ${c.length === 1 ? 'artista' : 'artistas'}` };
+    }
+    if (tipo === 'estilos') {
+      const m = new Map();
+      for (const g of await gruposDaNuvem()) { if (!m.has(g.grupo)) m.set(g.grupo, [0, new Set()]); const x = m.get(g.grupo); x[0]++; if (g.artista) x[1].add(g.artista); }
+      const e = [...m].filter(([n]) => semAcento(n).includes(semAcento(t))).sort((a, b) => ULTIMOS.indexOf(a[0]) - ULTIMOS.indexOf(b[0]) || ORDEM.compare(a[0], b[0]));
+      return { linhas: e.map(([n, [q, a]]) => () => linhaPasta('#/nuvem/estilo/' + encodeURIComponent(n), n, nMusicas(q) + (a.size ? ` · ${a.size} ${a.size === 1 ? 'artista' : 'artistas'}` : ''))), musicas: [], az: [], conta: `${e.length} ${e.length === 1 ? 'estilo' : 'estilos'}` };
+    }
+    const c = tipo === 'estilo' ? cantoresDe(l) : t && !pasta ? (await artistasNaNuvem(t)).slice(0, 5) : [];
+    const soltas = tipo === 'estilo' && !t ? l.filter(g => !g.artista) : l; // no estilo, as músicas ficam dentro de cada artista
+    return { linhas: c.filter(daLetra).map(a => () => linhaArtista(a)), musicas: soltas.filter(daLetra), todas: l, az: azDe(c, soltas), conta: nMusicas(l.length), titulo: c.length ? (tipo === 'estilo' && !t ? 'Sem artista' : 'Músicas') : '' };
+  };
   const pintarLista = async () => {
-    const [l, todos, tem] = await Promise.all([filtrados(), gruposDaNuvem(), noApp()]);
+    const [ct, todos, tem] = await Promise.all([conteudo(), gruposDaNuvem(), noApp()]);
     const el = $('#nv-lista'); if (!el || !viva) return;
-    const faltam = l.filter(g => !tem.has(g.chave));
+    const l = ct.musicas, base = ct.todas || [], faltam = base.filter(g => !tem.has(g.chave));
+    const az = $('#nv-az'); if (az) az.innerHTML = ct.az.length > 5 && (letra || ct.linhas.length + l.length > 30) ? ct.az.map(x => `<button class="${x === letra ? 'on' : ''}" data-nv="letra" data-l="${x}" aria-label="${x === '#' ? 'Números' : 'Letra ' + x}">${x}</button>`).join('') : '';
+    const musicaHtml = g => itemNuvem(g, `data-nv="tocar" data-id="${esc(g.chave)}"`, tem.has(g.chave) ? '<span class="vs-ok" aria-label="Já está no aparelho">✓</span>'
+      : `<button class="bt-incluir" data-nv="baixar" data-id="${esc(g.chave)}" aria-label="Baixar ${esc(g.titulo)}">${ico('baixar')}</button>`);
+    const linhas = [...ct.linhas, ...(l.length && ct.titulo ? [() => `<li class="sec">${ct.titulo}</li>`] : []), ...l.map(g => () => musicaHtml(g))];
+    const baixadas = base.length - faltam.length;
     el.innerHTML = !todos.length && ocupada ? '<div class="vazio"><p>Lendo a sua pasta. Com milhares de músicas, leva um minuto ou dois.</p></div>' : !todos.length ? `<div class="vazio"><p>A pasta ainda não tem músicas. Ponha os arquivos nela pelo Google Drive e toque em <b>Atualizar</b>.</p></div>`
-      : `<div class="nuvem-conta"><span>${l.length} ${l.length === 1 ? 'música' : 'músicas'}${tem.size ? ` · ${l.length - faltam.length} no aparelho` : ''}</span>
+      : `<div class="nuvem-conta"><span>${ct.conta}${baixadas ? ` · ${baixadas} no aparelho` : ''}</span>
           ${faltam.length > MUITAS ? '<small>Toque para baixar e tocar</small>' : faltam.length && !BAIXA.rodando ? `<button class="bt bt-peq" data-nv="todas">${ico('baixar')} Baixar ${faltam.length === 1 ? 'a que falta' : `as ${faltam.length}`} · ${mb(faltam.reduce((s, g) => s + g.tam, 0))}</button>` : ''}</div>
-        <ul class="lista">${l.slice(0, mostrar).map(g => itemNuvem(g, `data-nv="tocar" data-id="${esc(g.chave)}"`, tem.has(g.chave) ? '<span class="vs-ok" aria-label="Já está no aparelho">✓</span>'
-          : `<button class="bt-incluir" data-nv="baixar" data-id="${esc(g.chave)}" aria-label="Baixar ${esc(g.nome)}">${ico('baixar')}</button>`)).join('') || '<li class="vazio-li">Nada com esse nome na nuvem.</li>'}</ul>
-        ${l.length > mostrar ? `<button class="bt" data-nv="mais">Mostrar mais ${Math.min(100, l.length - mostrar)}</button>` : ''}`;
+        <ul class="lista">${linhas.slice(0, mostrar).map(f => f()).join('') || '<li class="vazio-li">Nada com esse nome aqui.</li>'}</ul>
+        ${linhas.length > mostrar ? `<button class="bt" data-nv="mais">Mostrar mais ${Math.min(100, linhas.length - mostrar)}</button>` : ''}`;
   };
   const quando = () => { const q = cfg().quando; if (!q) return 'Pasta ainda não lida'; const d = new Date(q); return `Lida ${d.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`; };
   const pintarEstado = () => { const el = $('#nv-estado'); if (el) el.innerHTML = `<span>📁 ${esc(cfg().pasta.nome)} · ${esc(ocupada || quando())}</span><button class="bt bt-peq" data-nv="atualizar" ${ocupada ? 'disabled' : ''}>Atualizar</button>`; };
   const pintar = async () => {
     if (!viva) return;
-    tela.innerHTML = `<header class="topo topo-form"><a class="bt-ic" href="#/biblioteca" aria-label="Voltar">‹</a><h1>Minha nuvem</h1></header>
+    tela.innerHTML = `<header class="topo topo-form"><a class="bt-ic" href="${esc(volta)}" aria-label="Voltar">‹</a><h1>${esc(pasta && nuvemLigada() ? nomePasta : 'Minha nuvem')}</h1></header>
       ${erro ? `<p class="nuvem-erro" role="alert">${esc(erro)}</p>` : ''}
       ${!cliente() ? passos() : nuvemLigada() ? `
-        <div class="nuvem-estado" id="nv-estado"></div>
-        <div class="busca"><input type="search" id="nq" placeholder="Procurar na sua nuvem" aria-label="Procurar na sua nuvem" autocomplete="off" value="${esc(busca)}"></div>
+        ${pasta ? '' : `<div class="nuvem-estado" id="nv-estado"></div>
+        <nav class="p-abas nuvem-abas" aria-label="Ver por">${[['musicas', 'Músicas', '#/nuvem'], ['artistas', 'Artistas', '#/nuvem/artistas'], ['estilos', 'Estilos', '#/nuvem/estilos']].map(([t, n, h]) => `<a href="${h}" class="${t === tipo ? 'on' : ''}"${t === tipo ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</nav>`}
+        <div class="busca"><input type="search" id="nq" placeholder="${pasta ? 'Procurar em ' + esc(nomePasta) : tipo === 'artistas' ? 'Procurar artista' : tipo === 'estilos' ? 'Procurar estilo' : 'Procurar música ou artista'}" aria-label="Procurar" autocomplete="off" value="${esc(busca)}"></div>
+        <div class="nuvem-az" id="nv-az"></div>
         <div id="nv-baixa"></div><div id="nv-lista"></div>
-        <details class="nuvem-dicas"><summary>Como alimentar e organizar a pasta</summary>
+        ${pasta ? '' : `<details class="nuvem-dicas"><summary>Como alimentar e organizar a pasta</summary>
           <ul><li><b>Uma música:</b> <span class="copiavel">Cantor - Música.mp3</span>. Com o nome assim, o app costuma achar também a letra. Vale MP3, WAV, MP4, MIDI e outros.</li>
           <li><b>VS:</b> uma subpasta com o nome da música e dentro Bateria.wav, Baixo.wav, Voz.wav… Um ZIP por música também vale.</li>
-          <li><b>Estilos:</b> subpastas como Gospel, Samba ou Sertanejo viram o estilo da música no app.</li>
+          <li><b>Estilos:</b> subpastas como Gospel, Samba ou Sertanejo viram o estilo da música no app. Sem a pasta, o app descobre o estilo pelo cantor, quando o nome do arquivo diz quem é.</li>
           <li>Depois de pôr músicas novas, toque em <b>Atualizar</b>.</li></ul></details>
-        <div class="linha-bts"><button class="bt bt-peq" data-nv="trocar-pasta">Trocar a pasta</button><button class="bt bt-peq" data-nv="sair">Sair da conta</button></div>`
+        <div class="linha-bts"><button class="bt bt-peq" data-nv="trocar-pasta">Trocar a pasta</button><button class="bt bt-peq" data-nv="sair">Sair da conta</button></div>`}`
         : acesso() ? comPasta() : comEntrar()}`;
     if (nuvemLigada()) { pintarEstado(); pintarBaixa(); await pintarLista(); }
   };
@@ -325,7 +385,7 @@ export async function telaNuvem({ tela, aviso, confirmar, trazer, abrir }) {
   };
 
   BAIXA.aoMudar = () => { pintarBaixa(); pintarLista(); };
-  tela.oninput = e => { if (e.target.id === 'nq') { busca = e.target.value; mostrar = 60; pintarLista(); } };
+  tela.oninput = e => { if (e.target.id === 'nq') { busca = e.target.value; letra = ''; mostrar = 60; pintarLista(); } };
   tela.onclick = async e => {
     const b = e.target.closest('[data-nv]'); if (!b) return;
     const a = b.dataset.nv, g = b.dataset.id && a !== 'pasta' ? (await gruposDaNuvem()).find(x => x.chave === b.dataset.id) : null;
@@ -348,6 +408,7 @@ export async function telaNuvem({ tela, aviso, confirmar, trazer, abrir }) {
       usarPasta({ id: p.id, nome: p.name });
     } else if (a === 'atualizar') { try { await garantirAcesso(); } catch (x) { erro = x.message; pintar(); return; } fazer('lendo a pasta…', reler); }
     else if (a === 'mais') { mostrar += 100; pintarLista(); }
+    else if (a === 'letra') { letra = letra === b.dataset.l ? '' : b.dataset.l; mostrar = 60; pintarLista(); }
     else if (a === 'parar') BAIXA.parar.abort();
     else if (a === 'trocar-pasta') {
       try { await garantirAcesso(); } catch (x) { erro = x.message; pintar(); return; }
@@ -366,7 +427,10 @@ export async function telaNuvem({ tela, aviso, confirmar, trazer, abrir }) {
     else if (a === 'tocar' && g) abrir(g);
   };
   await pintar();
+  scrollTo(0, v.y || 0);
   if (cliente() && acesso() && !nuvemLigada()) procurar().catch(x => { erro = x.message; pastas = []; }).then(pintar);
   else atualizarSePreciso().then(m => { if (m && viva) { pintarEstado(); pintarLista(); } });
-  return () => { viva = false; BAIXA.aoMudar = null; };
+  const rolou = () => { y = scrollY; }; let y = v.y || 0;
+  addEventListener('scroll', rolou, { passive: true });
+  return () => { viva = false; BAIXA.aoMudar = null; removeEventListener('scroll', rolou); VISTAS.set(aqui, { busca, letra, mostrar, y, volta }); };
 }
