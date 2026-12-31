@@ -181,17 +181,20 @@ export async function fichaYouTube(id) {
 }
 
 export function separarTitulo(titulo, canal = '') {
+  // "Karaokê Música - Cantor": nos canais de karaokê o nome da música costuma vir antes do cantor
+  const musicaAntes = /^\s*(?:karaok[eê]+)\s+(?![-:|]|–|—)\S/i.test(String(titulo || ''));
   let t = String(titulo || '')
-    .replace(/\s*[([]\s*(?:official|oficial|clipe|clip|video|vídeo|lyric|letra|audio|áudio|ao vivo|live|hd|4k|remaster|visualizer|playback|karaok|instrumental|legendad|com letra|cover)[^)\]]*[)\]]/gi, '')
+    .replace(/\s*[([]\s*(?:official|oficial|clipe|clip|video|vídeo|lyric|letra|audio|áudio|ao vivo|live|hd|4k|remaster|visualizer|playback|vers(?:ã|a)o karaok|karaok|instrumental|legendad|com letra|cover)[^)\]]*[)\]]/gi, '')
     .replace(/\s*\|.*$/, '')
     .replace(/\s+(?:-|–|—)?\s*(?:playback|karaok[eê]|instrumental)\b.*$/i, '')
     .replace(/\s+(?:-|–|—)\s+(?:clipe|vídeo|video) oficial.*$/i, '')
     .replace(/^(?:playback|karaok[eê]|instrumental)\s*[-–—:]\s*/i, '')
+    .replace(/^(?:playback|karaok\S*)\s+(?=\S)/i, '')
     .replace(/^\d{1,3}\s*[-–—.]\s+(?=\S)/, '').replace(/\s*[-–—]\s*$/, '')
     .replace(/\s{2,}/g, ' ').trim();
   let artista = '', musica = t;
   const m = t.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (m) { artista = m[1].trim(); musica = m[2].trim(); }
+  if (m) { artista = m[1].trim(); musica = m[2].trim(); if (musicaAntes) [artista, musica] = [musica, artista]; }
   else artista = String(canal || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s*oficial$/i, '').trim();
   musica = musica.replace(/\s*(?:ft\.?|feat\.?|part\.?)\s.*$/i, '').replace(/["“”]/g, '').trim();
   return { titulo: musica, artista };
