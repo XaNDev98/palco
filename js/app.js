@@ -17,7 +17,7 @@ import { abrirYouTube, fecharYouTube, avisoNoVideo, VELOCIDADES } from './youtub
 import { chaveYouTube, testarChave, buscarNoYouTube } from './busca-youtube.js';
 import { LAYOUTS, escolhaLayoutHtml, linhaMusica, aberturaHtml, inicioHtml, listaCompacta } from './inicio.js';
 import { fila, quemTxt, inicial, arrastavel } from './fila.js';
-import { telaNuvem, conviteNuvem, itemNuvem, buscarNaNuvem, gruposDaNuvem, baixarGrupo, garantirAcesso, prepararNuvem, atualizarSePreciso, baixandoNuvem } from './nuvem.js';
+import { telaNuvem, conviteNuvem, itemNuvem, buscarNaNuvem, gruposDaNuvem, baixarGrupo, garantirAcesso, separarNome, prepararNuvem, atualizarSePreciso, baixandoNuvem } from './nuvem.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -82,7 +82,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 18; // igual ao número em sw.js
+const VERSAO_APP = 19; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -1839,8 +1839,8 @@ async function trazerDaNuvem(g, opcoes) {
   const gr = { nome: g.nome, arquivos, modo };
   ligarGrupos([gr], todas.filter(semSom)); // uma música esperando áudio recebe este
   const m = await guardarGrupo(gr);
-  const partes = g.nome.match(/^(.+?)\s[-–—]\s(.+)$/); // a letra não foi achada: vale o nome “Cantor - Música”
-  if (partes && m.titulo === g.nome && !m.artista) { m.artista = partes[1].trim(); m.titulo = partes[2].trim(); }
+  const partes = await separarNome(g.nome); // a letra não foi achada: vale o nome do arquivo
+  if (partes && m.titulo === g.nome && !m.artista) { m.artista = partes.artista; m.titulo = partes.titulo; }
   m.nuvem = g.chave; if (g.estilo && !m.estilo) m.estilo = g.estilo;
   await musicas.salvar(m);
   fecharLeitor(); pedirPersistencia();

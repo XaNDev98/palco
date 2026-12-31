@@ -254,7 +254,15 @@ export function palavras(s) {
 }
 /** nome do arquivo arrumado para virar título */
 export function limparNome(n) {
-  return semNumero(semExt(n))
+  return semNumero(semExt(n).normalize('NFC'))
+    .replace(/\.(?:wmv|avi|mp4|mid|kar)$/i, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s*(?:[=•♪♫]|🎵|🎶)+\s*/gu, ' - ').replace(/\p{Extended_Pictographic}\uFE0F?/gu, ' ')
+    .replace(/[([][^)\]]*(?:karaok|play ?back|legendad|back(?:ing)? ?track|instrumental)[^)\]]*[)\]]/gi, ' ')
+    .replace(/(?:^|[\s.–—-]+)(?:karaok[eê]|play ?back|back(?:ing)? ?track(?:ing)?|instrumental)(?:\s+(?:e\s+)?(?:legendad[oa]|version|vers[aã]o|com letra|lyrics))*(?:\s*-\s*karafun)?\s*$/i, '')
+    .replace(/\s+-\s+kar\s*$/i, '')
+    .replace(/^[\s–—-]*(?:karaok[eê]|play ?back)\s*[-–—:]?\s+/i, '')
+    .replace(/\s+karaok[eê]\s+\([A-G][#b]?m?\)\s*$/i, '').replace(/\s+karaok[eê]\s+(?=\S)/i, ' - ').replace(/(?:\s+-)+\s+-\s+/g, ' - ')
     .replace(/[([](?:vs|multi ?tracks?|multipistas?|stems?|playback|pb|instrumental|karaok[eê]|ao vivo|live|oficial|official|[aá]udio|lyrics?|letra|hd|tom [^)\]]*)[)\]]/gi, '')
     .replace(/[_]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
 }
