@@ -9,7 +9,7 @@ import { ico, capaHtml } from './visual.js';
 import { musicas } from './db.js';
 
 /** ID do cliente OAuth do Palco (não é segredo: só funciona nos endereços liberados no Google) */
-const CLIENTE_PADRAO = '';
+const CLIENTE_PADRAO = '31256656645-b48fstaadl4j55kq11tqg1uhjjj4vs04.apps.googleusercontent.com';
 const ESCOPO = 'https://www.googleapis.com/auth/drive.readonly';
 const API = 'https://www.googleapis.com/drive/v3/';
 const PASTA = 'application/vnd.google-apps.folder', ATALHO = 'application/vnd.google-apps.shortcut';
