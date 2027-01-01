@@ -83,7 +83,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 23; // igual ao número em sw.js
+const VERSAO_APP = 24; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;

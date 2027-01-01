@@ -66,7 +66,9 @@ function letraDe(midi) {
     ultimo = e.t;
   }
   nova();
-  return linhas.length > 1 ? linhas : [];
+  // quem fez o arquivo põe o site, o e-mail e enfeites no meio da letra
+  const canta = linhas.filter(l => /[\p{L}\d]/u.test(l.txt) && !/www\.|https?:|\.com(?:\.br)?\b|\S@\S/i.test(l.txt));
+  return canta.length > 1 ? canta : [];
 }
 
 const FAMILIAS = [
