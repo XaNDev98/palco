@@ -67,8 +67,14 @@ function sair() {
 /* ---------------- Drive ---------------- */
 async function responder(caminho, sinal) {
   let r;
-  try { r = await fetch(API + caminho, { headers: { Authorization: 'Bearer ' + acesso() }, signal: sinal }); }
-  catch (e) { if (e.name === 'AbortError') throw e; throw new Error('Sem conexão com o Google Drive.'); }
+  for (let i = 0; !r; i++) {
+    try { r = await fetch(API + caminho, { headers: { Authorization: 'Bearer ' + acesso() }, signal: sinal }); }
+    catch (e) {
+      if (e.name === 'AbortError') throw e;
+      if (i >= 2 || !navigator.onLine) throw new Error('Sem conexão com o Google Drive.');
+      await new Promise(f => setTimeout(f, 600 * (i + 1))); // tropeço da rede: tenta de novo
+    }
+  }
   if (r.ok) return r;
   const er = (await r.json().catch(() => ({}))).error || {};
   const motivos = [(er.errors || []).map(e => e.reason), (er.details || []).map(d => d.reason), er.message].flat().join(' ');

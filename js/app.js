@@ -83,7 +83,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 22; // igual ao número em sw.js
+const VERSAO_APP = 23; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -972,7 +972,8 @@ async function completarLetra(m) {
   if (alvo && semLetra(alvo) && !falhou) {
     alvo.letraEm = Date.now();
     if (x) {
-      alvo.lrc = x.lrc; alvo.letra = x.lrc ? lerLRC(x.lrc).map(l => l.txt).join('\n') : x.texto;
+      alvo.lrc = alvo.origem === 'midi' || ehMidi(alvo) ? '' : x.lrc; // no MIDI, o tempo da gravação original não serve: fica a letra sem tempo
+      alvo.letra = x.lrc ? lerLRC(x.lrc).map(l => l.txt).join('\n') : x.texto;
       if (x.trocado) { alvo.titulo = x.titulo; alvo.artista = x.artista; } else if (!alvo.artista && x.cantor) alvo.artista = x.cantor;
     }
     await musicas.salvar(alvo);
@@ -1055,7 +1056,11 @@ async function telaPlayer(id) {
   if (lat) { if (P.listaTopo >= 0) lat.scrollTop = P.listaTopo; else { const a = $('.atual', lat); if (a) lat.scrollTop = a.offsetTop - lat.clientHeight / 3; } }
   const doInicio = P.doInicio;
   try { if (await abrirNoMotor(m) === false) return; }
-  catch (e) { P.tocarAoAbrir = null; $('#corpo').innerHTML = `<div class="vazio"><p>${e.name === 'EncodingError' || /decod/i.test(e.message) ? 'O arquivo desta música está com defeito ou incompleto, e por isso não toca.' + (m.nuvem ? ' Envie o arquivo de novo para a sua pasta do Google Drive e toque em Atualizar, em Minha nuvem.' : ' Escolha outro arquivo em Editar.') : esc(e.message)}</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a> <button class="bt" id="tirar-defeito">Apagar do aparelho</button></div>`;
+  catch (e) {
+    const tocar = P.tocarAoAbrir; P.tocarAoAbrir = null;
+    if (!$('#corpo') || location.hash !== '#/m/' + encodeURIComponent(id)) return;
+    $('#corpo').innerHTML = `<div class="vazio"><p>${e.name === 'EncodingError' || /decod/i.test(e.message) ? 'O arquivo desta música está com defeito ou incompleto, e por isso não toca.' + (m.nuvem ? ' Envie o arquivo de novo para a sua pasta do Google Drive e toque em Atualizar, em Minha nuvem.' : ' Escolha outro arquivo em Editar.') : esc(e.message)}</p><div class="linha-bts"><button class="bt bt-pri" id="de-novo">Tentar de novo</button> <a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a> <button class="bt" id="tirar-defeito">Apagar do aparelho</button></div></div>`;
+    $('#de-novo').onclick = () => { motor.acordar(); P.tocarAoAbrir = tocar; rotear(); };
     $('#tirar-defeito').onclick = async () => {
       if (!await confirmar(`Apagar “${m.titulo}” deste aparelho?${m.nuvem ? ' O arquivo no Google Drive não muda.' : ''}`, 'Apagar')) return;
       P.musica = null; await musicas.apagar(m.id); aviso('Música apagada.'); location.hash = volta;

@@ -7,11 +7,26 @@ const ouvintes = new Set();
 const estado = { pos: 0, dur: 0, tocando: false, contagem: 0 };
 let externo = null; // quem toca no lugar das pistas (o player do YouTube)
 
+/** carrega o tocador; se a internet falhar, tenta mais algumas vezes */
+async function carregarTocador() {
+  const url = new URL('./motor-worklet.js', import.meta.url);
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url); if (!r.ok) throw new Error('erro ' + r.status);
+      const local = URL.createObjectURL(new Blob([await r.text()], { type: 'text/javascript' }));
+      try { await ctx.audioWorklet.addModule(local); } finally { URL.revokeObjectURL(local); }
+      return;
+    } catch {
+      if (i >= 4) throw new Error('A internet falhou ao abrir o tocador. Toque em Tentar de novo.');
+      await new Promise(f => setTimeout(f, 400 * (i + 1)));
+    }
+  }
+}
 async function iniciar() {
   if (pronto) return pronto;
   pronto = (async () => {
-    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
-    await ctx.audioWorklet.addModule(new URL('./motor-worklet.js', import.meta.url));
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
+    await carregarTocador();
     node = new AudioWorkletNode(ctx, 'palco-motor', { numberOfInputs: 0, outputChannelCount: [2] });
     node.connect(ctx.destination);
     node.port.onmessage = e => {
@@ -23,6 +38,7 @@ async function iniciar() {
       for (const f of ouvintes) f(m, estado);
     };
   })();
+  pronto.catch(() => { pronto = null; }); // falhou: a próxima música tenta de novo
   return pronto;
 }
 
