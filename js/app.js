@@ -83,7 +83,7 @@ const P = {
   sync: null,         // modo de sincronizar a letra
   rep: null,          // repertório em execução {id, musicas, i}
 };
-const VERSAO_APP = 21; // igual ao número em sw.js
+const VERSAO_APP = 22; // igual ao número em sw.js
 const ajPadrao = () => ({ semis: 0, tempo: 1, vol: {}, mudo: {}, solo: {}, atraso: 0, fonte: 1, semisCifra: 0 });
 
 let salvarAjT = 0;
@@ -1024,7 +1024,7 @@ async function telaPlayer(id) {
   if (P.rep) { const i = P.rep.musicas[P.rep.i] === id ? P.rep.i : P.rep.musicas.indexOf(id); if (i < 0) P.rep = null; else P.rep.i = i; } // a mesma música pode estar duas vezes na fila
   const abas = abasDoPlayer(m);
   P.aba = prefs.get('aba', 'letra');
-  if (!abas.includes(P.aba)) P.aba = 'letra';
+  if (!abas.includes(P.aba) || P.aba === 'video' && !m.youtube || P.aba === 'cifra' && !m.cifra) P.aba = 'letra'; // não abre numa aba vazia
   const volta = P.rep ? P.rep.volta || '#/r/' + encodeURIComponent(P.rep.id) : P.daNuvem && P.daNuvem.id === id ? P.daNuvem.volta : '#/';
   const lay = layoutAtual(), item = P.rep && P.rep.itens ? P.rep.itens[P.rep.i] : '', quem = item ? P.rep.cantores[P.rep.i] : '';
   let aoLado = '';
@@ -1055,7 +1055,12 @@ async function telaPlayer(id) {
   if (lat) { if (P.listaTopo >= 0) lat.scrollTop = P.listaTopo; else { const a = $('.atual', lat); if (a) lat.scrollTop = a.offsetTop - lat.clientHeight / 3; } }
   const doInicio = P.doInicio;
   try { if (await abrirNoMotor(m) === false) return; }
-  catch (e) { P.tocarAoAbrir = null; $('#corpo').innerHTML = `<div class="vazio"><p>${esc(e.message)}</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a></div>`; return; }
+  catch (e) { P.tocarAoAbrir = null; $('#corpo').innerHTML = `<div class="vazio"><p>${e.name === 'EncodingError' || /decod/i.test(e.message) ? 'O arquivo desta música está com defeito ou incompleto, e por isso não toca.' + (m.nuvem ? ' Envie o arquivo de novo para a sua pasta do Google Drive e toque em Atualizar, em Minha nuvem.' : ' Escolha outro arquivo em Editar.') : esc(e.message)}</p><a class="bt" href="#/editar/${encodeURIComponent(m.id)}">Editar a música</a> <button class="bt" id="tirar-defeito">Apagar do aparelho</button></div>`;
+    $('#tirar-defeito').onclick = async () => {
+      if (!await confirmar(`Apagar “${m.titulo}” deste aparelho?${m.nuvem ? ' O arquivo no Google Drive não muda.' : ''}`, 'Apagar')) return;
+      P.musica = null; await musicas.apagar(m.id); aviso('Música apagada.'); location.hash = volta;
+    };
+    return; }
   if (location.hash !== '#/m/' + encodeURIComponent(id)) { P.tocarAoAbrir = null; return; } // já saiu desta tela enquanto as pistas abriam
   P.doInicio = false;
   if (doInicio && !motor.externo && motor.estado.pos > 0) motor.ir(0);

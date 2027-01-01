@@ -257,7 +257,7 @@ async function baixarVarias(lista, trazer, aviso) {
       if (BAIXA.parar.signal.aborted) break;
     }
   } finally { BAIXA.rodando = false; if (BAIXA.aoMudar) BAIXA.aoMudar(true); }
-  aviso(`${prontas} ${prontas === 1 ? 'música baixada' : 'músicas baixadas'}.${erros.length ? ' ' + erros.slice(0, 2).join(' · ') : ''}`, erros.length ? 7000 : 3000);
+  aviso(`${prontas || !erros.length ? `${prontas} ${prontas === 1 ? 'música baixada' : 'músicas baixadas'}.` : 'Não deu para baixar.'}${erros.length ? ' ' + erros.slice(0, 2).join(' · ') : ''}`, erros.length ? 7000 : 3000);
 }
 
 /* ---------------- tela Minha nuvem ---------------- */
